@@ -48,11 +48,22 @@ class DatasetProfilerEngine:
         memory_profile = self.memory.profile(dataframe)
         key_profile = self.keys.detect(dataframe)
 
+        fuzzy_sample_limit = max(1, int(config.MAX_ROWS_FOR_DETECTION))
+        if len(dataframe) > fuzzy_sample_limit:
+            fuzzy_dataframe = dataframe.sample(
+                n=fuzzy_sample_limit,
+                random_state=config.DETECTION_SAMPLE_SEED,
+            )
+            fuzzy_scope = "bounded_sample"
+        else:
+            fuzzy_dataframe = dataframe
+            fuzzy_scope = "full_dataframe"
+
         self._attach_duplicate_analysis(
             dataset_profile,
-            dataframe,
+            fuzzy_dataframe,
             column_profiles,
-            scope="full_dataframe",
+            scope=fuzzy_scope,
         )
 
         report = self.builder.build(
