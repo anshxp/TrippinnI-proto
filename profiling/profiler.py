@@ -4,88 +4,64 @@ import random
 
 import pandas as pd
 
-from explainability import report
+import config
 from profiling.dataset_profiler import DatasetProfiler
 from profiling.column_profiler import ColumnProfiler
 from profiling.memory_profiler import MemoryProfiler
 from profiling.key_detector import KeyDetector
 from profiling.report_builder import ReportBuilder
 from profiling.report_writer import ReportWriter
+from profiling.fuzzy_duplicate_profiler import FuzzyDuplicateProfiler
+
 
 class DatasetProfilerEngine:
-
-    """
-    Coordinates the entire profiling pipeline.
-    """
+    """Coordinates profiling and embeds duplicate analysis in profile reports."""
 
     def __init__(self):
-
         self.dataset = DatasetProfiler()
-
         self.columns = ColumnProfiler()
-
         self.memory = MemoryProfiler()
-
         self.keys = KeyDetector()
-
         self.builder = ReportBuilder()
-        
         self.writer = ReportWriter()
+        self.fuzzy_duplicates = FuzzyDuplicateProfiler()
 
-    #################################################################
-
-    def profile(
-
-        self,
-
-        table_name,
-
-        dataframe
-
+    def _attach_duplicate_analysis(
+        self, dataset_profile, dataframe, column_profiles, scope
     ):
-
-        dataset_profile = self.dataset.profile(
-
-            table_name,
-
-            dataframe
-
+        fuzzy_profile = self.fuzzy_duplicates.profile(
+            dataframe,
+            column_profiles,
+            scope=scope,
         )
+        dataset_profile["duplicate_analysis"] = {
+            "exact_duplicate_rows": int(dataset_profile.get("duplicate_rows", 0)),
+            "exact_duplicate_percentage": float(
+                dataset_profile.get("duplicate_percentage", 0.0)
+            ),
+            "fuzzy_value_matching": fuzzy_profile,
+        }
 
-        column_profiles = self.columns.profile(
+    def profile(self, table_name, dataframe):
+        dataset_profile = self.dataset.profile(table_name, dataframe)
+        column_profiles = self.columns.profile(dataframe)
+        memory_profile = self.memory.profile(dataframe)
+        key_profile = self.keys.detect(dataframe)
 
-            dataframe
-
-        )
-
-        memory_profile = self.memory.profile(
-
-            dataframe
-
-        )
-
-        key_profile = self.keys.detect(
-
-            dataframe
-
+        self._attach_duplicate_analysis(
+            dataset_profile,
+            dataframe,
+            column_profiles,
+            scope="full_dataframe",
         )
 
         report = self.builder.build(
-
             dataset_profile,
-
             column_profiles,
-
             memory_profile,
-
-            key_profile
-
+            key_profile,
         )
-
-        self.writer.save(
-            table_name,
-            report
-        )
+        self.writer.save(table_name, report)
         return report
 
     def profile_chunks(
@@ -95,30 +71,26 @@ class DatasetProfilerEngine:
         sample_size: int | None = None,
         sample_seed: int = 42,
     ):
-        """Profile a chunk iterator in one pass without concatenating it.
+        """Stream profile statistics/exact duplicates and fuzzy-match a bounded sample.
 
-        If sample_size is given, also builds a bounded, uniformly random
-        subsample of rows (Algorithm R reservoir sampling, extended
-        from statistics.py's per-value version to whole rows) in the
-        same pass - so detection gets a real dataset-representative
-        sample without a second read of the source file.
+        Fuzzy matching runs on a bounded row sample to avoid retaining the
+        entire table or attempting comparisons over all text values in very
+        large datasets. Exact duplicate counts remain streaming and disk-backed.
 
-        Returns (report, sample_dataframe_or_None). sample_dataframe is
-        None if sample_size is None or the table is empty.
-
-        Note: chunk.iterrows() is used to build the reservoir, which is
-        slower than vectorized pandas ops (rough estimate: single-digit
-        seconds per million rows on typical hardware) but only runs
-        once per table regardless of dataset size. If this becomes a
-        bottleneck, it can be replaced with vectorized per-chunk
-        random-index sampling - not needed yet at prototype scale.
+        Returns (report, sample_dataframe_or_None). An explicit sample_size
+        controls whether the sample is returned to the caller; fuzzy profiling
+        uses a bounded sample even when sample_size is omitted.
         """
-
         dataset_state = self.dataset.start_streaming(table_name)
         column_state = self.columns.start_streaming()
         memory_state = self.memory.start_streaming()
         key_state = self.keys.start_streaming()
 
+        fuzzy_sample_size = (
+            max(1, int(sample_size))
+            if sample_size is not None
+            else max(1, int(config.MAX_ROWS_FOR_DETECTION))
+        )
         reservoir: list = []
         rows_seen = 0
         rng = random.Random(sample_seed)
@@ -128,62 +100,42 @@ class DatasetProfilerEngine:
             self.columns.update_streaming(column_state, chunk)
             self.memory.update_streaming(memory_state, chunk)
             self.keys.update_streaming(key_state, chunk)
+            rows_seen = self._update_reservoir(
+                reservoir, rows_seen, chunk, fuzzy_sample_size, rng
+            )
 
-            if sample_size is not None:
-                rows_seen = self._update_reservoir(
-                    reservoir, rows_seen, chunk, sample_size, rng
-                )
+        dataset_profile = self.dataset.finalize_streaming(dataset_state)
+        column_profiles = self.columns.finalize_streaming(column_state)
+        memory_profile = self.memory.finalize_streaming(memory_state)
+        key_profile = self.keys.finalize_streaming(key_state)
 
-        report = self.builder.build(
-            self.dataset.finalize_streaming(dataset_state),
-            self.columns.finalize_streaming(column_state),
-            self.memory.finalize_streaming(memory_state),
-            self.keys.finalize_streaming(key_state),
-        )
-        self.writer.save(table_name, report)
-
-        # iterrows() upcasts each row to a common dtype (often 'object'
-        # for mixed-type rows), so the reconstructed sample may not have
-        # the same per-column dtypes as the source chunks. Callers
-        # should re-run dtype downcasting on the sample - it's a small
-        # DataFrame at this point, so that's cheap.
-        sample_dataframe = (
+        fuzzy_dataframe = (
             pd.DataFrame(reservoir).reset_index(drop=True)
             if reservoir
             else None
         )
+        self._attach_duplicate_analysis(
+            dataset_profile,
+            fuzzy_dataframe if fuzzy_dataframe is not None else pd.DataFrame(),
+            column_profiles,
+            scope="bounded_sample",
+        )
 
-        return report, sample_dataframe
+        report = self.builder.build(
+            dataset_profile,
+            column_profiles,
+            memory_profile,
+            key_profile,
+        )
+        self.writer.save(table_name, report)
+
+        # Keep the previous API behavior: only return a sample when requested.
+        returned_sample = fuzzy_dataframe if sample_size is not None else None
+        return report, returned_sample
 
     @staticmethod
     def _update_reservoir(reservoir, rows_seen, chunk, size, rng):
-        """
-        Reservoir sampling, vectorized per chunk instead of per row.
-
-        True Algorithm R decides row-by-row: each row's inclusion
-        probability is sample_size / (its global index + 1). At
-        MIMIC-IV scale (chartevents/labevents run into the hundreds of
-        millions of rows), a Python-level per-row loop is too slow -
-        plausibly tens of minutes on the largest tables. This instead:
-
-          1. Fills the reservoir directly from the first rows seen.
-          2. Once full, computes - per chunk - roughly how many of
-             this chunk's rows should replace existing entries (using
-             the chunk's average inclusion probability, size divided
-             by rows seen so far), picks that many via ONE vectorized
-             .sample() call, and swaps them into random reservoir
-             slots.
-
-        This is an approximation, not textbook-exact Algorithm R: it
-        treats every row within a chunk as having the same inclusion
-        probability (the chunk's average) rather than each row's exact
-        position-dependent one. The error from that is negligible once
-        rows_seen is large relative to chunk size - true for
-        essentially the whole run except the first chunk or two - and
-        it's the difference between building the sample in seconds
-        versus potentially tens of minutes on chartevents-scale tables.
-        """
-
+        """Bounded, chunk-level reservoir approximation for profile samples."""
         if len(reservoir) < size:
             needed = size - len(reservoir)
             take = min(needed, len(chunk))
