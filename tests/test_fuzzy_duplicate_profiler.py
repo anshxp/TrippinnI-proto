@@ -36,7 +36,7 @@ def test_fuzzy_duplicate_profile_reports_similar_text_values_and_excludes_ids():
     assert "not confirmed duplicate records" in result["note"]
 
 
-def test_chunked_profiler_embeds_fuzzy_duplicate_diagnosis_in_report(monkeypatch):
+def test_chunked_profiler_embeds_fuzzy_duplicate_diagnosis_in_report(monkeypatch, tmp_path):
     frame = pd.DataFrame(
         {
             "admission_location": [
@@ -48,7 +48,7 @@ def test_chunked_profiler_embeds_fuzzy_duplicate_diagnosis_in_report(monkeypatch
             "insurance": ["Medicare", "Medicare", "Private", "Private"],
         }
     )
-    engine = DatasetProfilerEngine()
+    engine = DatasetProfilerEngine(output_dir=tmp_path)
     monkeypatch.setattr(engine.writer, "save", lambda *args, **kwargs: None)
 
     report, returned_sample = engine.profile_chunks(
@@ -69,7 +69,7 @@ def test_chunked_profiler_embeds_fuzzy_duplicate_diagnosis_in_report(monkeypatch
     assert len(returned_sample) == 4
 
 
-def test_chunked_fuzzy_sample_is_capped_independently_of_requested_sample(monkeypatch):
+def test_chunked_fuzzy_sample_is_capped_independently_of_requested_sample(monkeypatch, tmp_path):
     import config
 
     frame = pd.DataFrame(
@@ -102,7 +102,7 @@ def test_chunked_fuzzy_sample_is_capped_independently_of_requested_sample(monkey
     assert len(returned_sample) == 7
 
 
-def test_chunked_profiler_runs_fuzzy_profile_without_return_sample(monkeypatch):
+def test_chunked_profiler_runs_fuzzy_profile_without_return_sample(monkeypatch, tmp_path):
     frame = pd.DataFrame(
         {"admission_location": ["EMERGENCY ROOM", "EMERGENCY ROO", "HOME"]}
     )
@@ -121,7 +121,7 @@ def test_chunked_profiler_runs_fuzzy_profile_without_return_sample(monkeypatch):
     assert returned_sample is None
 
 
-def test_chunked_profiler_rejects_nonpositive_sample_size(monkeypatch):
+def test_chunked_profiler_rejects_nonpositive_sample_size(monkeypatch, tmp_path):
     engine = DatasetProfilerEngine()
     monkeypatch.setattr(engine.writer, "save", lambda *args, **kwargs: None)
 
