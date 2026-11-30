@@ -67,3 +67,67 @@ def test_chunked_profiler_embeds_fuzzy_duplicate_diagnosis_in_report(monkeypatch
     assert fuzzy_report["rows_in_scope"] == 4
     assert returned_sample is not None
     assert len(returned_sample) == 4
+
+
+def test_chunked_fuzzy_sample_is_capped_independently_of_requested_sample(monkeypatch):
+    import config
+
+    frame = pd.DataFrame(
+        {
+            "admission_location": [
+                "EMERGENCY ROOM", "EMERGENCY ROO", "HOME", "HOME",
+                "CLINIC", "CLINIC", "URGENT CARE", "URGENT CARE",
+            ],
+            "insurance": [
+                "Medicare", "Medicare", "Private", "Private",
+                "Medicaid", "Medicaid", "Other", "Other",
+            ],
+        }
+    )
+    monkeypatch.setattr(config, "MAX_ROWS_FOR_DETECTION", 3)
+    engine = DatasetProfilerEngine()
+    monkeypatch.setattr(engine.writer, "save", lambda *args, **kwargs: None)
+
+    report, returned_sample = engine.profile_chunks(
+        "fuzzy_duplicate_cap_test",
+        [frame.iloc[:3], frame.iloc[3:]],
+        sample_size=7,
+        sample_seed=11,
+    )
+
+    fuzzy_report = report["dataset"]["duplicate_analysis"]["fuzzy_value_matching"]
+    assert fuzzy_report["scope"] == "bounded_sample"
+    assert fuzzy_report["rows_in_scope"] == 3
+    assert returned_sample is not None
+    assert len(returned_sample) == 7
+
+
+def test_chunked_profiler_runs_fuzzy_profile_without_return_sample(monkeypatch):
+    frame = pd.DataFrame(
+        {"admission_location": ["EMERGENCY ROOM", "EMERGENCY ROO", "HOME"]}
+    )
+    engine = DatasetProfilerEngine()
+    monkeypatch.setattr(engine.writer, "save", lambda *args, **kwargs: None)
+
+    report, returned_sample = engine.profile_chunks(
+        "fuzzy_no_return_sample",
+        [frame],
+        sample_size=None,
+    )
+
+    fuzzy_report = report["dataset"]["duplicate_analysis"]["fuzzy_value_matching"]
+    assert fuzzy_report["rows_in_scope"] == 3
+    assert fuzzy_report["scope"] == "full_dataframe"
+    assert returned_sample is None
+
+
+def test_chunked_profiler_rejects_nonpositive_sample_size(monkeypatch):
+    engine = DatasetProfilerEngine()
+    monkeypatch.setattr(engine.writer, "save", lambda *args, **kwargs: None)
+
+    try:
+        engine.profile_chunks("invalid_sample", [], sample_size=0)
+    except ValueError as exc:
+        assert "positive integer" in str(exc)
+    else:
+        raise AssertionError("Expected ValueError for sample_size=0")
