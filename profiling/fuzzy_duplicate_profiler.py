@@ -86,7 +86,7 @@ class FuzzyDuplicateProfiler:
                 value for value in normalized_values
                 if value and len(value) >= self.min_length
             )
-            unique_values = list(frequencies.keys())
+            unique_values = sorted(\n                frequencies, key=lambda value: (-frequencies[value], value)\n            )
             if len(unique_values) < 2:
                 continue
 
