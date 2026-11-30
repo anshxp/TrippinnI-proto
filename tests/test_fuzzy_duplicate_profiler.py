@@ -7,7 +7,12 @@ from profiling.profiler import DatasetProfilerEngine
 def test_fuzzy_duplicate_profile_reports_similar_text_values_and_excludes_ids():
     frame = pd.DataFrame(
         {
-            "admission_location": ["EMERGENCY ROOM", "EMERGENCY ROO", "HOME", "HOME"],
+            "admission_location": [
+                "EMERGENCY ROOM",
+                "EMERGENCY ROO",
+                "HOME",
+                "HOME",
+            ],
             "subject_id": ["1234", "1235", "1236", "1237"],
         }
     )
@@ -58,6 +63,7 @@ def test_chunked_profiler_embeds_fuzzy_duplicate_diagnosis_in_report(monkeypatch
 
     assert duplicate_report["exact_duplicate_rows"] == 1
     assert fuzzy_report["scope"] == "full_dataframe"
-    assert fuzzy_report["candidate_pair_count"] >= 1\n    assert fuzzy_report["rows_in_scope"] == 4
+    assert fuzzy_report["candidate_pair_count"] >= 1
+    assert fuzzy_report["rows_in_scope"] == 4
     assert returned_sample is not None
     assert len(returned_sample) == 4
