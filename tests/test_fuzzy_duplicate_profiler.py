@@ -57,7 +57,7 @@ def test_chunked_profiler_embeds_fuzzy_duplicate_diagnosis_in_report(monkeypatch
     fuzzy_report = duplicate_report["fuzzy_value_matching"]
 
     assert duplicate_report["exact_duplicate_rows"] == 1
-    assert fuzzy_report["scope"] == "bounded_sample"
-    assert fuzzy_report["candidate_pair_count"] >= 1
+    assert fuzzy_report["scope"] == "full_dataframe"
+    assert fuzzy_report["candidate_pair_count"] >= 1\n    assert fuzzy_report["rows_in_scope"] == 4
     assert returned_sample is not None
     assert len(returned_sample) == 4
