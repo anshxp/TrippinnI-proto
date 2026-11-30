@@ -85,7 +85,7 @@ def test_chunked_fuzzy_sample_is_capped_independently_of_requested_sample(monkey
         }
     )
     monkeypatch.setattr(config, "MAX_ROWS_FOR_DETECTION", 3)
-    engine = DatasetProfilerEngine()
+    engine = DatasetProfilerEngine(output_dir=tmp_path)
     monkeypatch.setattr(engine.writer, "save", lambda *args, **kwargs: None)
 
     report, returned_sample = engine.profile_chunks(
@@ -106,7 +106,7 @@ def test_chunked_profiler_runs_fuzzy_profile_without_return_sample(monkeypatch, 
     frame = pd.DataFrame(
         {"admission_location": ["EMERGENCY ROOM", "EMERGENCY ROO", "HOME"]}
     )
-    engine = DatasetProfilerEngine()
+    engine = DatasetProfilerEngine(output_dir=tmp_path)
     monkeypatch.setattr(engine.writer, "save", lambda *args, **kwargs: None)
 
     report, returned_sample = engine.profile_chunks(
@@ -122,7 +122,7 @@ def test_chunked_profiler_runs_fuzzy_profile_without_return_sample(monkeypatch, 
 
 
 def test_chunked_profiler_rejects_nonpositive_sample_size(monkeypatch, tmp_path):
-    engine = DatasetProfilerEngine()
+    engine = DatasetProfilerEngine(output_dir=tmp_path)
     monkeypatch.setattr(engine.writer, "save", lambda *args, **kwargs: None)
 
     try:
