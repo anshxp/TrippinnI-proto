@@ -125,11 +125,16 @@ class DatasetProfilerEngine:
             if reservoir
             else None
         )
+        fuzzy_scope = (
+            "full_dataframe"
+            if rows_seen <= fuzzy_sample_size
+            else "bounded_sample"
+        )
         self._attach_duplicate_analysis(
             dataset_profile,
             fuzzy_dataframe if fuzzy_dataframe is not None else pd.DataFrame(),
             column_profiles,
-            scope=(\n                "full_dataframe"\n                if rows_seen <= fuzzy_sample_size\n                else "bounded_sample"\n            ),
+            scope=fuzzy_scope,
         )
 
         report = self.builder.build(
