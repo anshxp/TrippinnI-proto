@@ -129,7 +129,7 @@ class DatasetProfilerEngine:
             dataset_profile,
             fuzzy_dataframe if fuzzy_dataframe is not None else pd.DataFrame(),
             column_profiles,
-            scope="bounded_sample",
+            scope=(\n                "full_dataframe"\n                if rows_seen <= fuzzy_sample_size\n                else "bounded_sample"\n            ),
         )
 
         report = self.builder.build(
