@@ -82,76 +82,104 @@ class DatasetProfilerEngine:
         sample_size: int | None = None,
         sample_seed: int = 42,
     ):
-        """Stream profile statistics/exact duplicates and fuzzy-match a bounded sample.
+        """Stream profile stats and fuzzy duplicate candidates with bounded sampling.
 
-        Fuzzy matching runs on a bounded row sample to avoid retaining the
-        entire table or attempting comparisons over all text values in very
-        large datasets. Exact duplicate counts remain streaming and disk-backed.
+        Exact duplicate counts remain disk-backed in DatasetProfiler. Fuzzy
+        matching always uses at most MAX_ROWS_FOR_DETECTION rows, independently
+        of the optional sample returned to the caller.
 
-        Returns (report, sample_dataframe_or_None). An explicit sample_size
-        controls whether the sample is returned to the caller; fuzzy profiling
-        uses a bounded sample even when sample_size is omitted.
+        Returns (report, sample_dataframe_or_None). The returned sample is
+        created only when sample_size is provided. If requested, sample_size
+        must be a positive integer; it is an explicit caller-controlled bound.
         """
+        if sample_size is not None and int(sample_size) <= 0:
+            raise ValueError("sample_size must be a positive integer or None")
+
         dataset_state = self.dataset.start_streaming(table_name)
         column_state = self.columns.start_streaming()
         memory_state = self.memory.start_streaming()
         key_state = self.keys.start_streaming()
 
-        fuzzy_sample_size = (
-            max(1, int(sample_size))
-            if sample_size is not None
-            else max(1, int(config.MAX_ROWS_FOR_DETECTION))
+        fuzzy_sample_size = max(1, int(config.MAX_ROWS_FOR_DETECTION))
+        requested_sample_size = (
+            int(sample_size) if sample_size is not None else 0
         )
+        reservoir_size = max(fuzzy_sample_size, requested_sample_size)
+
         reservoir: list = []
         rows_seen = 0
         rng = random.Random(sample_seed)
 
-        for chunk in chunks:
-            self.dataset.update_streaming(dataset_state, chunk)
-            self.columns.update_streaming(column_state, chunk)
-            self.memory.update_streaming(memory_state, chunk)
-            self.keys.update_streaming(key_state, chunk)
-            rows_seen = self._update_reservoir(
-                reservoir, rows_seen, chunk, fuzzy_sample_size, rng
+        try:
+            for chunk in chunks:
+                self.dataset.update_streaming(dataset_state, chunk)
+                self.columns.update_streaming(column_state, chunk)
+                self.memory.update_streaming(memory_state, chunk)
+                self.keys.update_streaming(key_state, chunk)
+                rows_seen = self._update_reservoir(
+                    reservoir, rows_seen, chunk, reservoir_size, rng
+                )
+
+            dataset_profile = self.dataset.finalize_streaming(dataset_state)
+            column_profiles = self.columns.finalize_streaming(column_state)
+            memory_profile = self.memory.finalize_streaming(memory_state)
+            key_profile = self.keys.finalize_streaming(key_state)
+
+            reservoir_dataframe = (
+                pd.DataFrame(reservoir).reset_index(drop=True)
+                if reservoir
+                else pd.DataFrame()
             )
 
-        dataset_profile = self.dataset.finalize_streaming(dataset_state)
-        column_profiles = self.columns.finalize_streaming(column_state)
-        memory_profile = self.memory.finalize_streaming(memory_state)
-        key_profile = self.keys.finalize_streaming(key_state)
+            # Fuzzy profiling is independently capped. A larger explicitly
+            # requested return sample must not increase fuzzy matching workload.
+            if len(reservoir_dataframe) > fuzzy_sample_size:
+                fuzzy_dataframe = reservoir_dataframe.sample(
+                    n=fuzzy_sample_size,
+                    random_state=sample_seed,
+                ).reset_index(drop=True)
+            else:
+                fuzzy_dataframe = reservoir_dataframe
 
-        fuzzy_dataframe = (
-            pd.DataFrame(reservoir).reset_index(drop=True)
-            if reservoir
-            else None
-        )
-        fuzzy_scope = (
-            "full_dataframe"
-            if rows_seen <= fuzzy_sample_size
-            else "bounded_sample"
-        )
-        self._attach_duplicate_analysis(
-            dataset_profile,
-            fuzzy_dataframe if fuzzy_dataframe is not None else pd.DataFrame(),
-            column_profiles,
-            scope=fuzzy_scope,
-        )
+            fuzzy_scope = (
+                "full_dataframe"
+                if rows_seen <= fuzzy_sample_size
+                else "bounded_sample"
+            )
+            self._attach_duplicate_analysis(
+                dataset_profile,
+                fuzzy_dataframe,
+                column_profiles,
+                scope=fuzzy_scope,
+            )
 
-        report = self.builder.build(
-            dataset_profile,
-            column_profiles,
-            memory_profile,
-            key_profile,
-        )
-        self.writer.save(table_name, report)
+            report = self.builder.build(
+                dataset_profile,
+                column_profiles,
+                memory_profile,
+                key_profile,
+            )
+            self.writer.save(table_name, report)
 
-        # Keep the previous API behavior: only return a sample when requested.
-        returned_sample = fuzzy_dataframe if sample_size is not None else None
-        return report, returned_sample
+            returned_sample = None
+            if sample_size is not None and not reservoir_dataframe.empty:
+                returned_sample = reservoir_dataframe.iloc[
+                    :requested_sample_size
+                ].reset_index(drop=True)
+
+            return report, returned_sample
+        except Exception:
+            # finalize_streaming normally cleans the SQLite duplicate store.
+            # This covers failures before finalization as well.
+            self.dataset._cleanup(dataset_state)
+            raise
 
     @staticmethod
     def _update_reservoir(reservoir, rows_seen, chunk, size, rng):
         """Bounded, chunk-level reservoir approximation for profile samples."""
+        if size <= 0:
+            raise ValueError("reservoir size must be positive")
+
         if len(reservoir) < size:
             needed = size - len(reservoir)
             take = min(needed, len(chunk))
@@ -163,6 +191,9 @@ class DatasetProfilerEngine:
         if remaining == 0:
             return rows_seen
 
+        # Chunk-level approximation to Algorithm R: the whole remainder of
+        # this chunk receives its average inclusion probability. It avoids a
+        # Python loop over every source row, but is not exact Algorithm R.
         inclusion_prob = size / max(rows_seen + remaining, 1)
         num_replacements = min(
             remaining,
