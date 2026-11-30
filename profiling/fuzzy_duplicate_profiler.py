@@ -60,6 +60,7 @@ class FuzzyDuplicateProfiler:
                 "enabled": False,
                 "method": "RapidFuzz ratio over unique normalized text values",
                 "scope": scope,
+                "rows_in_scope": int(len(dataframe)),
                 "threshold": self.threshold,
                 "minimum_value_length": self.min_length,
                 "columns_checked": [],
@@ -86,7 +87,11 @@ class FuzzyDuplicateProfiler:
                 value for value in normalized_values
                 if value and len(value) >= self.min_length
             )
-            unique_values = sorted(\n                frequencies, key=lambda value: (-frequencies[value], value)\n            )
+            # Prefer common values when the per-column unique-value cap applies.
+            unique_values = sorted(
+                frequencies,
+                key=lambda value: (-frequencies[value], value),
+            )
             if len(unique_values) < 2:
                 continue
 
@@ -109,7 +114,6 @@ class FuzzyDuplicateProfiler:
                     left, right = sorted((value, matched_value))
                     if left == right:
                         continue
-                    # Each pair is emitted once, with its highest score.
                     if (left, right) not in pairs or score > pairs[(left, right)]:
                         pairs[(left, right)] = float(score)
 
@@ -144,6 +148,7 @@ class FuzzyDuplicateProfiler:
             "enabled": True,
             "method": "RapidFuzz ratio over unique normalized text values",
             "scope": scope,
+            "rows_in_scope": int(len(dataframe)),
             "threshold": self.threshold,
             "minimum_value_length": self.min_length,
             "maximum_unique_values_per_column": self.max_values,
