@@ -132,3 +132,9 @@ DATA_ROOT = Path(
 )
 WORK_ROOT = Path(os.getenv("TRIPPINNI_WORK_ROOT", "F:/TrippinnI-work"))
 OUTPUT_ROOT = WORK_ROOT / "outputs"
+
+
+# LLM-guided file analysis is opt-in because it sends aggregate profiling
+# metadata to configured hosted inference providers.
+LLM_GUIDED_ENABLED = os.getenv("TRIPPINNI_LLM_GUIDED_ENABLED", "0").strip().lower() in {"1", "true", "yes"}
+LLM_GUIDED_PREFIX_ROWS = 20_000
