@@ -283,6 +283,37 @@ class Orchestrator:
         
         self._build_context_layer()
 
+        # LLM-guided analysis starts only after the dataset-wide schema inventory
+        # can be built. The global map is written first and contains only file
+        # names and column names; each file then gets a separate 20k-prefix
+        # profile report and four bounded prompt calls. Raw rows are never sent.
+        if config.LLM_GUIDED_ENABLED:
+            try:
+                from llm_guided.dataset_runner import run_dataset_llm_guidance
+
+                catalog = getattr(loader, "catalog", None)
+                source_files = (
+                    {name: path for name, path in catalog.tables.items()}
+                    if catalog is not None else {}
+                )
+                if not source_files:
+                    print("LLM-guided analysis skipped: loader exposes no source-file catalog.")
+                else:
+                    print("\\n" + "=" * 78)
+                    print("LLM-GUIDED DATASET ANALYSIS")
+                    llm_result = run_dataset_llm_guidance(
+                        files=source_files,
+                        output_dir=config.OUTPUT_ROOT / "llm_guided",
+                        profile_reports=self.profiles,
+                    )
+                    print(f"Global schema map: {llm_result['schema_map']}")
+                    print(f"Files analyzed: {llm_result['files_analyzed']}")
+                    for file_name, paths in llm_result["files"].items():
+                        print(f"  {file_name}: profile={paths['profile_report']}")
+                        print(f"    guidance={paths['guidance_report']}")
+            except Exception as exc:
+                print(f"LLM-guided analysis FAILED: {type(exc).__name__}: {exc}")
+
         # Preprocess only after all selected table profiles and cross-table metadata
         # are available. Raw rows are never sent to the planner.
         if config.PREPROCESSING_ENABLED and hasattr(loader, "get_dataframe_chunks"):
