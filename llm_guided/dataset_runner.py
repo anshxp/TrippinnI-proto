@@ -112,33 +112,38 @@ def run_dataset_llm_guidance(
     guidance_dir = output / "guidance"
     reports_dir.mkdir(parents=True, exist_ok=True)
     results = {}
+    errors = {}
 
     for table_name, source_path in sorted(files.items()):
-        frame = read_prefix(source_path, PREFIX_ROWS)
-        profile = _profile_prefix(table_name, frame)
-        del frame
+        try:
+            frame = read_prefix(source_path, PREFIX_ROWS)
+            profile = _profile_prefix(table_name, frame)
+            del frame
 
-        profile_path = reports_dir / f"{table_name}_profile_20k.json"
-        profile_tmp = profile_path.with_suffix(".tmp")
-        profile_tmp.write_text(json.dumps(profile, indent=2, ensure_ascii=False), encoding="utf-8")
-        profile_tmp.replace(profile_path)
+            profile_path = reports_dir / f"{table_name}_profile_20k.json"
+            profile_tmp = profile_path.with_suffix(".tmp")
+            profile_tmp.write_text(json.dumps(profile, indent=2, ensure_ascii=False), encoding="utf-8")
+            profile_tmp.replace(profile_path)
 
-        # Keep cross-file relationship evidence bounded to the current file's
-        # own key-detector findings plus the dataset-wide schema inventory.
-        artifact = llm.analyze_file(
-            profile_report=profile,
-            output_dir=guidance_dir,
-            schema_map=schema_map,
-            relationship_evidence=relationship_evidence,
-        )
-        results[table_name] = {
-            "profile_report": str(profile_path),
-            "guidance_report": str(guidance_dir / f"{table_name}_llm_guidance.json"),
-            "tasks_completed": list(artifact["tasks"]),
-        }
+            artifact = llm.analyze_file(
+                profile_report=profile,
+                output_dir=guidance_dir,
+                schema_map=schema_map,
+                relationship_evidence=relationship_evidence,
+            )
+            results[table_name] = {
+                "profile_report": str(profile_path),
+                "guidance_report": str(guidance_dir / f"{table_name}_llm_guidance.json"),
+                "tasks_completed": list(artifact["tasks"]),
+            }
+        except Exception as exc:
+            # A quota/provider/response failure for one file must not prevent
+            # later files from receiving their own bounded analysis attempt.
+            errors[table_name] = f"{type(exc).__name__}: {exc}"
 
     return {
         "schema_map": str(schema_path),
         "files_analyzed": len(results),
         "files": results,
+        "errors": errors,
     }
