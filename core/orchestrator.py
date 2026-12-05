@@ -299,7 +299,8 @@ class Orchestrator:
                 if not source_files:
                     print("LLM-guided analysis skipped: loader exposes no source-file catalog.")
                 else:
-                    print("\\n" + "=" * 78)
+                    print()
+                    print("=" * 78)
                     print("LLM-GUIDED DATASET ANALYSIS")
                     llm_result = run_dataset_llm_guidance(
                         files=source_files,
