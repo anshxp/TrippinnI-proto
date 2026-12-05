@@ -24,5 +24,11 @@ Do not execute transformations or choose a winner. Define protected columns, ope
 
 def build_prompt(task: str, table: str, evidence: dict) -> str:
     if task not in PROMPTS: raise ValueError(f"Unknown prompt task: {task}")
-    return PROMPTS[task].format(table=table,
-        evidence=json.dumps(evidence, ensure_ascii=False, separators=(",",":"), default=str))
+    # Replace only the two explicit placeholders. str.format() would interpret
+    # the literal JSON braces in each task contract as format fields.
+    prompt = PROMPTS[task].replace("{table}", str(table))
+    prompt = prompt.replace(
+        "{evidence}",
+        json.dumps(evidence, ensure_ascii=False, separators=(",", ":"), default=str),
+    )
+    return prompt
