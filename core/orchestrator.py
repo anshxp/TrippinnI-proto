@@ -307,10 +307,12 @@ class Orchestrator:
                         profile_reports=self.profiles,
                     )
                     print(f"Global schema map: {llm_result['schema_map']}")
-                    print(f"Files analyzed: {llm_result['files_analyzed']}")
+                    print(f"Files analyzed successfully: {llm_result['files_analyzed']}")
                     for file_name, paths in llm_result["files"].items():
                         print(f"  {file_name}: profile={paths['profile_report']}")
                         print(f"    guidance={paths['guidance_report']}")
+                    for file_name, error in llm_result.get("errors", {}).items():
+                        print(f"  {file_name}: LLM analysis failed: {error}")
             except Exception as exc:
                 print(f"LLM-guided analysis FAILED: {type(exc).__name__}: {exc}")
 
