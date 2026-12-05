@@ -107,7 +107,14 @@ def run_dataset_llm_guidance(
     # Key evidence is separate from the schema map: that report remains strictly
     # file names plus column names, as requested.
     relationship_evidence = _relationship_evidence(profile_reports or {})
-    llm = pipeline or LLMGuidedPipeline()
+    provider_error = None
+    try:
+        llm = pipeline or LLMGuidedPipeline()
+    except Exception as exc:
+        # Profiling artifacts should still be produced when API keys are not
+        # configured yet; only the remote analysis stage is skipped.
+        llm = None
+        provider_error = f"{type(exc).__name__}: {exc}"
     reports_dir = output / "profiling"
     guidance_dir = output / "guidance"
     reports_dir.mkdir(parents=True, exist_ok=True)
@@ -124,6 +131,10 @@ def run_dataset_llm_guidance(
             profile_tmp = profile_path.with_suffix(".tmp")
             profile_tmp.write_text(json.dumps(profile, indent=2, ensure_ascii=False), encoding="utf-8")
             profile_tmp.replace(profile_path)
+
+            if llm is None:
+                errors[table_name] = provider_error or "LLM provider is not configured"
+                continue
 
             artifact = llm.analyze_file(
                 profile_report=profile,
