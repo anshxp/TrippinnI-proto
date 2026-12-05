@@ -1,40 +1,68 @@
-# LLM-guided preprocessing
+# LLM-guided dataset analysis
 
-The package introduces a file-scoped LLM analysis layer.
+This package is integrated into the main orchestrator and runs after the existing
+profiling and cross-table context stages when explicitly enabled.
 
-## Sampling
-Inspect the deterministic first **20,000 data rows** in source order for every file,
-or all rows when a file contains fewer. This is not random sampling and not a percentage.
-CSV and CSV.GZ prefix reads are supported.
+## Workflow
 
-## Artifacts
-- One compact dataset-wide schema map for every discovered file and its columns.
-- Existing detailed profiling reports remain separate, one per file.
-- One LLM guidance JSON per analyzed file.
+1. Discover all source files through the loader catalog.
+2. Read the first **20,000 data rows** of each file in source order (or all rows
+   when a file is shorter) to inspect its schema.
+3. Write `outputs/llm_guided/global_schema_map.json`. This file contains only
+   `file_name` and `columns` for each discovered file. It contains no dtypes,
+   statistics, examples, row counts, or inferred relationships.
+4. For each file, read its first 20,000 rows again and write a separate compact
+   aggregate profiling report to
+   `outputs/llm_guided/profiling/<table>_profile_20k.json`. No source rows or
+   raw examples are included.
+5. Run four separate LLM prompt calls for that file:
+   - `schema`: physical dtype assessment and semantic column classification.
+   - `quality`: evidence-based data-quality issue assessment.
+   - `methods`: candidate rule-based, ML, and DL preprocessing methods.
+   - `execution`: protected columns, execution constraints, and validation plan.
+6. Write the structured result to
+   `outputs/llm_guided/guidance/<table>_llm_guidance.json`.
 
-Relationships must be supported by profiling key evidence; matching column names alone
-do not prove a foreign key.
+The complete global schema map is included in every one of the four prompts.
+Key/relationship evidence from the existing profiler is passed separately; the
+schema map itself remains strictly file names plus column names. Shared column
+names alone are not treated as proof of a foreign-key relationship.
 
-## Four prompt stages
-1. Schema and semantic column classification.
-2. Evidence-based data-quality assessment.
-3. Candidate preprocessing method recommendations.
-4. Execution constraints and validation plan.
+## Provider routing
 
-The LLM does not transform data, execute algorithms, or select a final winner.
-Deterministic execution and evaluation remain separate.
+Gemini is attempted first when `GEMINI_API_KEY` is configured. Groq is the
+fallback when Gemini fails. If Gemini is not configured, Groq is used directly.
+Both providers can serve every one of the four tasks; tasks are not split by
+provider. Configure both keys to enable automatic failover.
 
-## Providers
-Set GEMINI_API_KEY and/or GROQ_API_KEY. Gemini is primary when configured; Groq is fallback.
-Optional model overrides: GEMINI_MODEL and GROQ_MODEL. Defaults can be overridden to match
-models enabled for the account.
+PowerShell example:
 
-## Privacy
-Do not send patient-level records, direct identifiers, free-text clinical notes or PHI to
-hosted free-tier APIs. Profiling summaries and examples can still be sensitive; de-identify
-and review before external transmission.
+```powershell
+$env:GEMINI_API_KEY = "your-gemini-key"
+$env:GROQ_API_KEY = "your-groq-key"
+$env:GEMINI_MODEL = "gemini-2.5-flash"
+$env:GROQ_MODEL = "openai/gpt-oss-120b"
+$env:TRIPPINNI_LLM_GUIDED_ENABLED = "1"
+python app.py
+```
 
-## Integration status
-This initial package is isolated. The application must call build_dataset_schema_map after
-file discovery and invoke analyze_file separately for each file's profiling report.
-It does not yet wire into the main orchestrator or execute/evaluate candidates.
+Do not commit API keys. Set them as environment variables or use a local,
+git-ignored secrets file. Model IDs can be changed through `GEMINI_MODEL` and
+`GROQ_MODEL` if a model is unavailable to the account.
+
+## Important boundaries
+
+- LLM-guided analysis is disabled by default. It must be explicitly enabled
+  because it makes external API calls and may incur quota usage.
+- The existing general profiling pipeline remains unchanged. The new
+  LLM-guided profiling reports are a separate, exact 20,000-row-prefix view.
+- Only aggregate profiling metadata is sent to the LLM. Source rows are never
+  included in prompts.
+- Aggregate metadata and column names can still be sensitive. Do not send PHI,
+  direct identifiers, clinical notes, or patient-level data to free-tier hosted
+  providers. Review applicable data-use terms and de-identify metadata.
+- The LLM recommends and classifies; it does not execute transformations,
+  delete columns, impute values, or select a final algorithm winner.
+- IDs and timestamps are protected from reconstruction or default imputation.
+- A provider failure or invalid JSON stops the LLM-guided run and is logged by
+  the orchestrator. Existing profiling and quality reports remain available.
