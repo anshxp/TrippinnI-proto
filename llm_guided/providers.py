@@ -1,4 +1,5 @@
 from __future__ import annotations
+import json
 import os
 import requests
 
@@ -51,6 +52,12 @@ class ProviderRouter(LLMProvider):
     def generate_json(self, prompt: str, max_output_tokens: int = 1800) -> str:
         errors=[]
         for name, provider in self.providers:
-            try: return provider.generate_json(prompt, max_output_tokens)
-            except Exception as exc: errors.append(f"{name}: {exc}")
+            try:
+                raw = provider.generate_json(prompt, max_output_tokens)
+                parsed = json.loads(raw)
+                if not isinstance(parsed, dict):
+                    raise ProviderError("Provider response was valid JSON but not a JSON object")
+                return raw
+            except Exception as exc:
+                errors.append(f"{name}: {exc}")
         raise ProviderError("All configured providers failed: " + " | ".join(errors))
