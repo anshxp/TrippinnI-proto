@@ -64,5 +64,6 @@ git-ignored secrets file. Model IDs can be changed through `GEMINI_MODEL` and
 - The LLM recommends and classifies; it does not execute transformations,
   delete columns, impute values, or select a final algorithm winner.
 - IDs and timestamps are protected from reconstruction or default imputation.
-- A provider failure or invalid JSON stops the LLM-guided run and is logged by
-  the orchestrator. Existing profiling and quality reports remain available.
+- A provider failure or invalid JSON is recorded for that file; analysis then
+  continues with the remaining files. Existing profiling and quality reports
+  remain available.
