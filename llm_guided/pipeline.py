@@ -21,17 +21,18 @@ class LLMGuidedPipeline:
         return result
 
     def analyze_file(self, profile_report: dict, output_dir: str | Path,
-                     schema_map: dict | None = None) -> dict:
+                     schema_map: dict | None = None,
+                     relationship_evidence: list[dict] | None = None) -> dict:
         table=profile_report.get("dataset",{}).get("table_name")
         if not table: raise ValueError("Profile report missing dataset.table_name")
         evidence={"report_version":profile_report.get("report_version"),
             "dataset":profile_report.get("dataset",{}),"columns":profile_report.get("columns",{}),
             "keys":profile_report.get("keys",{}),"summary":profile_report.get("summary",{})}
         if schema_map:
-            evidence["dataset_schema_map"]={"tables":[
-                {"table":t["table"],"columns":[c["name"] for c in t["columns"]]}
-                for t in schema_map.get("tables",[])],
-                "relationships":schema_map.get("relationships",[]),"current_table":table}
+            # The global map is intentionally minimal: file names and columns only.
+            evidence["dataset_schema_map"] = schema_map
+        if relationship_evidence:
+            evidence["cross_file_key_evidence"] = relationship_evidence
         results={}
         for task in TASKS:
             results[task]=self._parse_json(self.provider.generate_json(build_prompt(task,table,evidence)),task)
