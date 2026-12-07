@@ -301,6 +301,11 @@ class ProviderRouter(LLMProvider):
 
     def _generate(self, prompt: str, max_output_tokens: int,
                   expected_task: str | None = None) -> str:
+        # Also support lightweight injected routers created with __new__ in tests.
+        if not hasattr(self, "_events"):
+            self._events = []
+        if not hasattr(self, "last_provider"):
+            self.last_provider = None
         errors = []
         for provider in self.providers:
             try:
