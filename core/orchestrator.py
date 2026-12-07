@@ -145,7 +145,7 @@ class Orchestrator:
                 report, sample = self.profiler.profile_chunks(
                     table,
                     progress_chunks,
-                    sample_size=config.MAX_ROWS_FOR_DETECTION,
+                    sample_size=config.PROFILE_MAX_ROWS,
                     sample_seed=config.DETECTION_SAMPLE_SEED,
                 )
                 profile_elapsed = time.monotonic() - profile_started
@@ -208,6 +208,9 @@ class Orchestrator:
             print("  Stage: loading full table into memory")
             profile_started = time.monotonic()
             dataframe = loader.get_dataframe(table)
+            # Keep the non-chunked path consistent with the fixed source-order
+            # prefix used by the streaming path.
+            dataframe = dataframe.head(config.PROFILE_MAX_ROWS).copy()
             dataframe = downcast_dataframe(dataframe)
 
             self.profiles[table] = self.profiler.profile(
@@ -221,12 +224,10 @@ class Orchestrator:
                 f"elapsed {self._format_duration(profile_elapsed)}"
             )
 
+            # Quality detection receives the same first-N prefix used for
+            # profiling. MAX_ROWS_FOR_DETECTION remains an internal bound for
+            # expensive fuzzy matching, not a second row-selection policy.
             detection_frame = dataframe
-            if len(dataframe) > config.MAX_ROWS_FOR_DETECTION:
-                detection_frame = dataframe.sample(
-                    n=config.MAX_ROWS_FOR_DETECTION,
-                    random_state=config.DETECTION_SAMPLE_SEED,
-                )
 
             print(
                 f"  Stage: quality detection | "
