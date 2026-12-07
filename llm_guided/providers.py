@@ -95,7 +95,7 @@ class GeminiProvider(LLMProvider):
 
     def __init__(self):
         self.key = os.getenv("GEMINI_API_KEY", "").strip()
-        self.model = os.getenv("GEMINI_MODEL", "gemini-2.5-flash").strip()
+        self.model = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite").strip()
         if not self.key:
             raise ProviderError("GEMINI_API_KEY is not configured")
 
