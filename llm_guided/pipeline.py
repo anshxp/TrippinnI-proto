@@ -35,7 +35,13 @@ class LLMGuidedPipeline:
             evidence["cross_file_key_evidence"] = relationship_evidence
         results={}
         for task in TASKS:
-            results[task]=self._parse_json(self.provider.generate_json(build_prompt(task,table,evidence)),task)
+            prompt = build_prompt(task, table, evidence)
+            if hasattr(self.provider, "generate_json_validated"):
+                raw = self.provider.generate_json_validated(prompt, expected_task=task)
+            else:
+                # Preserve compatibility with injected test providers/custom adapters.
+                raw = self.provider.generate_json(prompt)
+            results[task] = self._parse_json(raw, task)
         artifact={"analysis_version":"1.0","table":table,
             "source_profile_version":profile_report.get("report_version"),
             "llm_role":"analysis_and_recommendation_only","execution_performed":False,"tasks":results}
