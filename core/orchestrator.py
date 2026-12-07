@@ -106,11 +106,9 @@ class Orchestrator:
                 continue
 
             if hasattr(loader, "get_dataframe_chunks"):
-                # Profiling stays fully streaming (never holds the whole
-                # table). Detection gets a reservoir-sampled subset built
-                # in the same pass, so MissingDetector/DuplicateDetector/
-                # etc. (which expect a real in-memory DataFrame) still
-                # run, without ever materializing the full table.
+                # Profiling and quality detection use the same deterministic
+                # first-20k source prefix. The bounded in-memory frame is
+                # accumulated during this streaming pass.
                 source_path = self._get_source_path(loader, table)
                 file_size_mb = source_path.stat().st_size / (1024 ** 2)
                 profile_row_limit = config.PROFILE_MAX_ROWS
