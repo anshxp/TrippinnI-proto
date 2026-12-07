@@ -30,7 +30,7 @@ names alone are not treated as proof of a foreign-key relationship.
 
 ## Provider routing
 
-Gemini is attempted first when `GEMINI_API_KEY` is configured. Groq is the
+Gemini (`gemini-3.5-flash-lite` by default) is attempted first when `GEMINI_API_KEY` is configured. Groq is the
 fallback when Gemini fails. If Gemini is not configured, Groq is used directly.
 Both providers can serve every one of the four tasks; tasks are not split by
 provider. Configure both keys to enable automatic failover.
@@ -40,7 +40,7 @@ PowerShell example (from the repository root):
 ```powershell
 $env:GEMINI_API_KEY = "your-gemini-key"
 $env:GROQ_API_KEY = "your-groq-key"
-$env:GEMINI_MODEL = "gemini-2.5-flash"
+$env:GEMINI_MODEL = "gemini-3.5-flash-lite"
 $env:GROQ_MODEL = "openai/gpt-oss-120b"
 $env:TRIPPINNI_LLM_GUIDED_ENABLED = "1"
 
