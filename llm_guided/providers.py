@@ -48,9 +48,13 @@ def _retry_delay(response: requests.Response, attempt: int) -> float:
     for header in ("x-ratelimit-reset-requests", "x-ratelimit-reset-tokens"):
         value = headers.get(header)
         if value:
-            match = re.search(r"(\d+(?:\.\d+)?)", str(value))
-            if match:
-                return max(0.0, float(match.group(1)))
+            parts = re.findall(r"(\d+(?:\.\d+)?)(ms|s|m)", str(value), flags=re.IGNORECASE)
+            if parts:
+                seconds = 0.0
+                for amount, unit in parts:
+                    factor = {"ms": 0.001, "s": 1.0, "m": 60.0}[unit.lower()]
+                    seconds += float(amount) * factor
+                return max(0.0, seconds)
 
     try:
         body = response.json()
@@ -115,16 +119,16 @@ class LLMProvider:
                     f"Estimated Groq request budget ({estimated} tokens) exceeds configured "
                     f"TPM budget ({limit}); reduce prompt/output or raise the limit."
                 )
-            while self._token_reservations and now - self._token_reservations[0][0] >= 60:
-                self._token_reservations.popleft()
-            used = sum(tokens for _, tokens in self._token_reservations)
-            if used + estimated > limit and self._token_reservations:
-                wait = max(0.0, 60 - (now - self._token_reservations[0][0]))
+            while True:
+                while self._token_reservations and now - self._token_reservations[0][0] >= 60:
+                    self._token_reservations.popleft()
+                used = sum(tokens for _, tokens in self._token_reservations)
+                if used + estimated <= limit or not self._token_reservations:
+                    break
+                wait = max(0.01, 60 - (now - self._token_reservations[0][0]))
                 self._record("throttle_wait", seconds=round(wait, 3), limit="estimated_tokens_per_minute")
                 time.sleep(wait)
                 now = time.monotonic()
-                while self._token_reservations and now - self._token_reservations[0][0] >= 60:
-                    self._token_reservations.popleft()
             self._token_reservations.append((time.monotonic(), estimated))
         self._last_request_at = time.monotonic()
 
@@ -142,7 +146,7 @@ class LLMProvider:
                 raise ProviderError(
                     f"{provider_label} connection error: {type(exc).__name__}: {exc}"
                 ) from exc
-            if response.status_code != 429:
+            if getattr(response, "status_code", 200) != 429:
                 return response
             if attempt >= retries:
                 self._record("rate_limit_exhausted", attempt=attempt + 1)
