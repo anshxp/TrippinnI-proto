@@ -59,7 +59,7 @@ PROFILE_MAX_ROWS = int(os.getenv("TRIPPINNI_PROFILE_MAX_ROWS", "20000"))
 # does not count the full source before reading its first PROFILE_MAX_ROWS.
 CSV_ROW_COUNT_FALLBACK_MAX_MB = 10
 
-# Quality detectors still receive a bounded in-memory sample.
+# Expensive fuzzy-duplicate matching is capped within the inspected 20k prefix.
 MAX_ROWS_FOR_DETECTION = int(os.getenv("TRIPPINNI_MAX_ROWS_FOR_DETECTION", str(DEFAULT_MAX_ROWS_FOR_DETECTION)))
 DETECTION_SAMPLE_SEED = 42
 
