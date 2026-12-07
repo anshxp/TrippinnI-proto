@@ -89,8 +89,8 @@ ROBUSTNESS_BOOTSTRAP_RANGE = 0.20
 MIN_GROUP_SIZE_FOR_BIAS = 30
 
 
-# Official MIMIC-IV v3.1 row counts used to turn the 10% prefix into an
-# exact row boundary without scanning the source file first.
+# Reference row counts retained for dataset metadata only. Profiling no longer
+# uses percentages or requires a full-table row count.
 MIMIC_V31_ROW_COUNTS = {
     "hosp_admissions": 546_028,
     "hosp_d_hcpcs": 89_208,
