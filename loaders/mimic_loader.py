@@ -58,14 +58,16 @@ class MimicLoader(BaseLoader):
         self,
         table_name: str,
         chunksize: int = 100000,
+        max_rows: int | None = None,
         prefix_fraction: float = 1.0,
         total_rows: int | None = None,
     ):
-        """Yield only the deterministic first prefix of a MIMIC table."""
+        """Yield a bounded, source-ordered prefix of a MIMIC table."""
         file_path = self.catalog.get_table_path(table_name.lower())
         return self.reader.read_chunks(
             file_path,
             chunksize=chunksize,
+            max_rows=max_rows,
             prefix_fraction=prefix_fraction,
             total_rows=total_rows,
         )
