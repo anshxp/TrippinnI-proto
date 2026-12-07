@@ -106,7 +106,7 @@ class LLMGuidedPipeline:
             if cache_path.exists():
                 try:
                     candidate = json.loads(cache_path.read_text(encoding="utf-8"))
-                    if candidate.get("cache_key") == cache_key:
+                    if isinstance(candidate, dict) and candidate.get("cache_key") == cache_key:
                         cached = self._parse_json(
                             json.dumps(candidate.get("result"), ensure_ascii=False), task
                         )
