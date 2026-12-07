@@ -6,6 +6,10 @@ import os
 from pathlib import Path
 
 import psutil
+from dotenv import load_dotenv
+
+# Load project-level environment variables before reading configuration.
+load_dotenv(Path(__file__).resolve().parent / ".env")
 
 # Hardware profile: choose conservative defaults from installed system RAM.
 # Explicit environment variables always override these defaults. RAM is only a
