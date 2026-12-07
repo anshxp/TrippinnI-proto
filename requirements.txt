@@ -40,3 +40,4 @@ safetensors>=0.4.4
 
 # Python version
 # ydata-profiling currently requires Python >=3.10,<3.14 and pins a compatible numba range.
+python-dotenv>=1.0.0
