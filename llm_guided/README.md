@@ -35,7 +35,7 @@ fallback when Gemini fails. If Gemini is not configured, Groq is used directly.
 Both providers can serve every one of the four tasks; tasks are not split by
 provider. Configure both keys to enable automatic failover.
 
-PowerShell example:
+PowerShell example (from the repository root):
 
 ```powershell
 $env:GEMINI_API_KEY = "your-gemini-key"
@@ -43,8 +43,17 @@ $env:GROQ_API_KEY = "your-groq-key"
 $env:GEMINI_MODEL = "gemini-2.5-flash"
 $env:GROQ_MODEL = "openai/gpt-oss-120b"
 $env:TRIPPINNI_LLM_GUIDED_ENABLED = "1"
-python app.py
+
+# Test each configured provider independently before profiling.
+python -m llm_guided.providers
+
+# Then run the dataset pipeline with its required CLI arguments.
+python app.py --dataset-type mimic-iv --dataset-path "C:\\path\\to\\mimiciv\\3.1"
 ```
+
+The connectivity test sends only a small JSON ping and prints a provider-specific
+success or error. It does not upload dataset metadata. API keys are read from the
+repository-root `.env` file as well as the process environment.
 
 Do not commit API keys. Set them as environment variables or use a local,
 git-ignored secrets file. Model IDs can be changed through `GEMINI_MODEL` and
