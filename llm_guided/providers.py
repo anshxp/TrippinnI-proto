@@ -233,7 +233,7 @@ def check_provider_connectivity() -> dict[str, str]:
     results = {}
     for provider in configured:
         try:
-            raw = provider.generate_json(prompt, max_output_tokens=128)
+            raw = provider.generate_json(prompt, max_output_tokens=512)
             parsed = json.loads(raw)
             if not isinstance(parsed, dict) or parsed.get("connectivity") != "ok":
                 raise ProviderError(f"Unexpected test response: {raw[:300]}")
