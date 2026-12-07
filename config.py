@@ -50,11 +50,10 @@ PREPROCESSING_ROW_COUNT_CHUNK_SIZE = int(os.getenv("TRIPPINNI_PREPROCESSING_ROW_
 # Conservative context sizes: 2048 for 8 GB, 4096 for 32 GB.
 OLLAMA_NUM_CTX = int(os.getenv("TRIPPINNI_OLLAMA_NUM_CTX", str(DEFAULT_OLLAMA_NUM_CTX)))
 
-# Prototype profiling configuration
-# Process only the deterministic first fraction of each source table.
-# This is a prefix, not a random sample: once the prefix boundary is
-# reached, the reader stops and the remaining source data is never parsed.
-PROFILE_PREFIX_FRACTION = 0.10
+# Prototype profiling configuration.
+# All profiling stages inspect only the deterministic first 20,000 source rows
+# per file (or all rows when the file contains fewer than 20,000).
+PROFILE_MAX_ROWS = int(os.getenv("TRIPPINNI_PROFILE_MAX_ROWS", "20000"))
 
 # Small unknown-row-count CSVs can be counted once before applying the prefix.
 # This keeps tiny metadata tables such as provider.csv.gz exact without
