@@ -135,7 +135,7 @@ class Orchestrator:
                     chunks,
                     table=table,
                     filename=source_path.name,
-                    total_rows=total_rows,
+                    total_rows=0,
                     table_index=table_index,
                     total_tables=total_tables,
                 )
