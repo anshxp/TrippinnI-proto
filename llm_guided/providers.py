@@ -313,13 +313,17 @@ class ProviderRouter(LLMProvider):
                         f"Response JSON task mismatch: expected {expected_task!r}, got {parsed.get('task')!r}"
                     )
                 self.last_provider = provider.name
-                self._events.extend(provider.events)
-                provider.events.clear()
+                provider_events = getattr(provider, "events", []) or []
+                self._events.extend(provider_events)
+                if hasattr(provider, "events"):
+                    provider.events.clear()
                 self._record("provider_selected", selected=provider.name, task=expected_task)
                 return raw
             except Exception as exc:
-                self._events.extend(provider.events)
-                provider.events.clear()
+                provider_events = getattr(provider, "events", []) or []
+                self._events.extend(provider_events)
+                if hasattr(provider, "events"):
+                    provider.events.clear()
                 self._record("provider_failed", provider=provider.name, task=expected_task,
                              error=f"{type(exc).__name__}: {exc}")
                 errors.append(f"{provider.name}: {type(exc).__name__}: {exc}")
