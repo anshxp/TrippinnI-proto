@@ -111,21 +111,8 @@ class Orchestrator:
                 # etc. (which expect a real in-memory DataFrame) still
                 # run, without ever materializing the full table.
                 source_path = self._get_source_path(loader, table)
-                total_rows = self._get_mimic_row_count(table)
                 file_size_mb = source_path.stat().st_size / (1024 ** 2)
-
-                if total_rows <= 0 and hasattr(loader, "get_row_count"):
-                    # No dataset-specific row counts are assumed. Count via
-                    # bounded-memory chunks; for compressed MIMIC files this
-                    # requires one full read before the profiling prefix pass.
-                    print(
-                        "  Row count unavailable; counting rows with bounded "
-                        "memory before applying the 10% prefix."
-                    )
-                    total_rows = loader.get_row_count(
-                        table,
-                        max_file_size_mb=None,
-                    )
+                profile_row_limit = config.PROFILE_MAX_ROWS
 
                 print()
                 print("-" * 78)
@@ -135,29 +122,14 @@ class Orchestrator:
                 )
                 print(f"  Source: {source_path}")
                 print(f"  File size: {file_size_mb:,.1f} MB")
-                if total_rows > 0:
-                    print(
-                        f"  Estimated data rows: {total_rows:,} "
-                        f"(loader-provided or configured row count)"
-                    )
-                else:
-                    print("  Estimated data rows: unavailable")
+                print(f"  Profiling row limit: first {profile_row_limit:,} rows")
                 print(f"  Chunk size: {config.CSV_CHUNK_SIZE:,} rows")
-                prefix_rows = (
-                    max(1, int(total_rows * config.PROFILE_PREFIX_FRACTION))
-                    if total_rows > 0
-                    else 0
-                )
-                print(f"  Prototype prefix: first {config.PROFILE_PREFIX_FRACTION:.0%} of rows")
-                if prefix_rows > 0:
-                    print(f"  Prefix row limit: {prefix_rows:,} of {total_rows:,}")
-                print("  Stage: first-prefix streaming + profiling + key detection")
+                print("  Stage: first-20k streaming + profiling + key detection")
 
                 chunks = loader.get_dataframe_chunks(
                     table,
                     chunksize=config.CSV_CHUNK_SIZE,
-                    prefix_fraction=config.PROFILE_PREFIX_FRACTION,
-                    total_rows=total_rows,
+                    max_rows=profile_row_limit,
                 )
                 progress_chunks = self._progress_chunks(
                     chunks,
