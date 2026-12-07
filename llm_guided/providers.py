@@ -2,6 +2,11 @@ from __future__ import annotations
 
 import json
 import os
+import re
+import time
+from collections import deque
+from email.utils import parsedate_to_datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import quote
 
@@ -9,8 +14,6 @@ import requests
 from dotenv import load_dotenv
 
 
-# Load the repository-local .env even when this module is run directly for
-# connectivity diagnostics (outside the normal config/orchestrator import path).
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 load_dotenv(PROJECT_ROOT / ".env")
 
@@ -19,11 +22,55 @@ class ProviderError(RuntimeError):
     """Raised when a hosted LLM provider cannot return usable JSON."""
 
 
-class LLMProvider:
-    name = "unknown"
+def _env_int(name: str, default: int, minimum: int = 0) -> int:
+    try:
+        return max(minimum, int(os.getenv(name, str(default))))
+    except (TypeError, ValueError):
+        return default
 
-    def generate_json(self, prompt: str, max_output_tokens: int = 4096) -> str:
-        raise NotImplementedError
+
+def _retry_delay(response: requests.Response, attempt: int) -> float:
+    """Honor Retry-After/provider reset hints, then parse common body hints."""
+    headers = getattr(response, "headers", {}) or {}
+    retry_after = headers.get("Retry-After") or headers.get("retry-after")
+    if retry_after:
+        try:
+            return max(0.0, float(retry_after))
+        except (TypeError, ValueError):
+            try:
+                parsed = parsedate_to_datetime(str(retry_after))
+                if parsed.tzinfo is None:
+                    parsed = parsed.replace(tzinfo=timezone.utc)
+                return max(0.0, (parsed - datetime.now(timezone.utc)).total_seconds())
+            except (TypeError, ValueError, OverflowError):
+                pass
+
+    for header in ("x-ratelimit-reset-requests", "x-ratelimit-reset-tokens"):
+        value = headers.get(header)
+        if value:
+            match = re.search(r"(\d+(?:\.\d+)?)", str(value))
+            if match:
+                return max(0.0, float(match.group(1)))
+
+    try:
+        body = response.json()
+        message = json.dumps(body)
+    except (ValueError, TypeError):
+        message = getattr(response, "text", "") or ""
+    match = re.search(
+        r"(?:try again|retry|resets?)(?: in| after| at)?\s*(\d+(?:\.\d+)?)\s*(ms|milliseconds?|s|sec|seconds?|m|min|minutes?)",
+        message,
+        flags=re.IGNORECASE,
+    )
+    if match:
+        amount = float(match.group(1))
+        unit = match.group(2).lower()
+        if unit.startswith("m") and unit not in {"ms", "millisecond", "milliseconds"}:
+            amount *= 60
+        elif unit in {"ms", "millisecond", "milliseconds"}:
+            amount /= 1000
+        return max(0.0, amount)
+    return min(2 ** attempt, 30.0)
 
 
 def _response_error(provider: str, response: requests.Response) -> ProviderError:
@@ -31,14 +78,101 @@ def _response_error(provider: str, response: requests.Response) -> ProviderError
         detail = response.json()
     except ValueError:
         detail = response.text
-    detail = str(detail)[:1000]
-    return ProviderError(f"{provider} HTTP {response.status_code}: {detail}")
+    return ProviderError(f"{provider} HTTP {response.status_code}: {str(detail)[:1000]}")
+
+
+class LLMProvider:
+    name = "unknown"
+
+    def __init__(self):
+        self.events: list[dict] = []
+        self._last_request_at = 0.0
+        self._token_reservations: deque[tuple[float, int]] = deque()
+
+    def _record(self, event: str, **details) -> None:
+        self.events.append({
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "provider": self.name,
+            "event": event,
+            **details,
+        })
+
+    def _throttle(self, prompt: str, max_output_tokens: int) -> None:
+        """Conservative in-process pacing for Gemini RPM and Groq TPM limits."""
+        now = time.monotonic()
+        if self.name == "gemini":
+            interval = max(0.0, float(os.getenv("TRIPPINNI_GEMINI_MIN_INTERVAL_SECONDS", "4.2")))
+            wait = interval - (now - self._last_request_at)
+            if wait > 0:
+                self._record("throttle_wait", seconds=round(wait, 3), limit="requests_per_minute")
+                time.sleep(wait)
+        elif self.name == "groq":
+            limit = _env_int("TRIPPINNI_GROQ_TPM_LIMIT", 8000, 1)
+            reserve = _env_int("TRIPPINNI_GROQ_COMPLETION_TOKEN_RESERVE", 1200, 0)
+            estimated = max(1, len(prompt) // 3) + min(max_output_tokens, reserve)
+            if estimated > limit:
+                raise ProviderError(
+                    f"Estimated Groq request budget ({estimated} tokens) exceeds configured "
+                    f"TPM budget ({limit}); reduce prompt/output or raise the limit."
+                )
+            while self._token_reservations and now - self._token_reservations[0][0] >= 60:
+                self._token_reservations.popleft()
+            used = sum(tokens for _, tokens in self._token_reservations)
+            if used + estimated > limit and self._token_reservations:
+                wait = max(0.0, 60 - (now - self._token_reservations[0][0]))
+                self._record("throttle_wait", seconds=round(wait, 3), limit="estimated_tokens_per_minute")
+                time.sleep(wait)
+                now = time.monotonic()
+                while self._token_reservations and now - self._token_reservations[0][0] >= 60:
+                    self._token_reservations.popleft()
+            self._token_reservations.append((time.monotonic(), estimated))
+        self._last_request_at = time.monotonic()
+
+    def _post(self, url: str, *, headers: dict, payload: dict, prompt: str,
+              max_output_tokens: int, provider_label: str) -> requests.Response:
+        self._throttle(prompt, max_output_tokens)
+        retries = _env_int("TRIPPINNI_LLM_429_MAX_RETRIES", 5, 0)
+        max_wait = _env_int("TRIPPINNI_LLM_RETRY_MAX_WAIT_SECONDS", 120, 1)
+        for attempt in range(retries + 1):
+            try:
+                response = requests.post(
+                    url, headers=headers, json=payload, timeout=(15, 180)
+                )
+            except requests.RequestException as exc:
+                raise ProviderError(
+                    f"{provider_label} connection error: {type(exc).__name__}: {exc}"
+                ) from exc
+            if response.status_code != 429:
+                return response
+            if attempt >= retries:
+                self._record("rate_limit_exhausted", attempt=attempt + 1)
+                raise _response_error(provider_label, response)
+            delay = _retry_delay(response, attempt)
+            if delay > max_wait:
+                self._record(
+                    "rate_limit_wait_exceeds_cap",
+                    attempt=attempt + 1,
+                    requested_wait_seconds=round(delay, 3),
+                    max_wait_seconds=max_wait,
+                )
+                raise _response_error(provider_label, response)
+            self._record(
+                "rate_limit_retry",
+                attempt=attempt + 1,
+                wait_seconds=round(delay, 3),
+            )
+            time.sleep(delay)
+        raise ProviderError(f"{provider_label} retry loop exited unexpectedly")
+
+    def generate_json(self, prompt: str, max_output_tokens: int = 4096) -> str:
+        raise NotImplementedError
 
 
 class GroqProvider(LLMProvider):
     name = "groq"
 
     def __init__(self):
+        super().__init__()
         self.key = os.getenv("GROQ_API_KEY", "").strip()
         self.model = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b").strip()
         if not self.key:
@@ -48,34 +182,22 @@ class GroqProvider(LLMProvider):
         payload = {
             "model": self.model,
             "messages": [
-                {
-                    "role": "system",
-                    "content": "Return only one valid JSON object. Do not use markdown fences.",
-                },
+                {"role": "system", "content": "Return only one valid JSON object. Do not use markdown fences."},
                 {"role": "user", "content": prompt},
             ],
             "temperature": 0.1,
             "max_completion_tokens": max_output_tokens,
             "response_format": {"type": "json_object"},
         }
-        # GPT-OSS requires reasoning_format=hidden or parsed when JSON mode is
-        # enabled. This is harmless for the configured GPT-OSS default.
         if self.model.startswith("openai/gpt-oss-"):
             payload["reasoning_format"] = "hidden"
 
-        try:
-            response = requests.post(
-                "https://api.groq.com/openai/v1/chat/completions",
-                headers={
-                    "Authorization": f"Bearer {self.key}",
-                    "Content-Type": "application/json",
-                },
-                json=payload,
-                timeout=(15, 180),
-            )
-        except requests.RequestException as exc:
-            raise ProviderError(f"Groq connection error: {type(exc).__name__}: {exc}") from exc
-
+        response = self._post(
+            "https://api.groq.com/openai/v1/chat/completions",
+            headers={"Authorization": f"Bearer {self.key}", "Content-Type": "application/json"},
+            payload=payload, prompt=prompt, max_output_tokens=max_output_tokens,
+            provider_label="Groq",
+        )
         if not response.ok:
             raise _response_error("Groq", response)
         try:
@@ -87,6 +209,7 @@ class GroqProvider(LLMProvider):
             ) from exc
         if not isinstance(content, str) or not content.strip():
             raise ProviderError("Groq returned an empty message")
+        self._record("request_succeeded", model=self.model)
         return content.strip()
 
 
@@ -94,6 +217,7 @@ class GeminiProvider(LLMProvider):
     name = "gemini"
 
     def __init__(self):
+        super().__init__()
         self.key = os.getenv("GEMINI_API_KEY", "").strip()
         self.model = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite").strip()
         if not self.key:
@@ -101,10 +225,7 @@ class GeminiProvider(LLMProvider):
 
     def generate_json(self, prompt: str, max_output_tokens: int = 4096) -> str:
         model_path = quote(self.model, safe="-._")
-        url = (
-            "https://generativelanguage.googleapis.com/v1beta/models/"
-            f"{model_path}:generateContent"
-        )
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_path}:generateContent"
         payload = {
             "contents": [{"role": "user", "parts": [{"text": prompt}]}],
             "generationConfig": {
@@ -113,21 +234,12 @@ class GeminiProvider(LLMProvider):
                 "responseMimeType": "application/json",
             },
         }
-        try:
-            response = requests.post(
-                url,
-                headers={
-                    "x-goog-api-key": self.key,
-                    "Content-Type": "application/json",
-                },
-                json=payload,
-                timeout=(15, 180),
-            )
-        except requests.RequestException as exc:
-            raise ProviderError(
-                f"Gemini connection error: {type(exc).__name__}: {exc}"
-            ) from exc
-
+        response = self._post(
+            url,
+            headers={"x-goog-api-key": self.key, "Content-Type": "application/json"},
+            payload=payload, prompt=prompt, max_output_tokens=max_output_tokens,
+            provider_label="Gemini",
+        )
         if not response.ok:
             raise _response_error("Gemini", response)
         try:
@@ -136,35 +248,34 @@ class GeminiProvider(LLMProvider):
             raise ProviderError(
                 f"Gemini returned a non-JSON HTTP response: {response.text[:500]}"
             ) from exc
-
         candidates = body.get("candidates") or []
         if not candidates:
-            feedback = body.get("promptFeedback", body)
-            raise ProviderError(f"Gemini returned no candidates: {str(feedback)[:700]}")
-
+            raise ProviderError(f"Gemini returned no candidates: {str(body.get('promptFeedback', body))[:700]}")
         candidate = candidates[0]
         finish_reason = candidate.get("finishReason")
         parts = (candidate.get("content") or {}).get("parts") or []
-        text_parts = [part.get("text", "") for part in parts if isinstance(part, dict)]
-        content = "".join(text_parts).strip()
+        content = "".join(
+            part.get("text", "") for part in parts if isinstance(part, dict)
+        ).strip()
         if not content:
             raise ProviderError(
-                "Gemini returned no text "
-                f"(finishReason={finish_reason!r}; response={str(body)[:700]})"
+                f"Gemini returned no text (finishReason={finish_reason!r}; response={str(body)[:700]})"
             )
         if finish_reason == "MAX_TOKENS":
             raise ProviderError(
                 "Gemini hit the output-token limit; increase max_output_tokens or reduce the profile prompt"
             )
+        self._record("request_succeeded", model=self.model)
         return content
 
 
 class ProviderRouter(LLMProvider):
-    """Gemini-first sequential failover to Groq, with task-output validation."""
+    """Gemini-first sequential failover; each provider applies its own pacing/retries."""
 
     name = "provider-router"
 
     def __init__(self):
+        super().__init__()
         self.providers: list[LLMProvider] = []
         if os.getenv("GEMINI_API_KEY", "").strip():
             self.providers.append(GeminiProvider())
@@ -172,16 +283,20 @@ class ProviderRouter(LLMProvider):
             self.providers.append(GroqProvider())
         if not self.providers:
             raise ProviderError(
-                "No LLM API key found. Set GEMINI_API_KEY and/or GROQ_API_KEY "
-                "in the repository .env file."
+                "No LLM API key found. Set GEMINI_API_KEY and/or GROQ_API_KEY in .env."
             )
+        self.last_provider: str | None = None
 
-    def _generate(
-        self,
-        prompt: str,
-        max_output_tokens: int,
-        expected_task: str | None = None,
-    ) -> str:
+    @property
+    def events(self) -> list[dict]:
+        return self._events
+
+    @events.setter
+    def events(self, value: list[dict]) -> None:
+        self._events = value
+
+    def _generate(self, prompt: str, max_output_tokens: int,
+                  expected_task: str | None = None) -> str:
         errors = []
         for provider in self.providers:
             try:
@@ -191,44 +306,41 @@ class ProviderRouter(LLMProvider):
                     raise ProviderError("Response is valid JSON but is not a JSON object")
                 if expected_task is not None and parsed.get("task") != expected_task:
                     raise ProviderError(
-                        "Response JSON task mismatch: "
-                        f"expected {expected_task!r}, got {parsed.get('task')!r}"
+                        f"Response JSON task mismatch: expected {expected_task!r}, got {parsed.get('task')!r}"
                     )
+                self.last_provider = provider.name
+                self._events.extend(provider.events)
+                provider.events.clear()
+                self._record("provider_selected", selected=provider.name, task=expected_task)
                 return raw
             except Exception as exc:
+                self._events.extend(provider.events)
+                provider.events.clear()
+                self._record("provider_failed", provider=provider.name, task=expected_task,
+                             error=f"{type(exc).__name__}: {exc}")
                 errors.append(f"{provider.name}: {type(exc).__name__}: {exc}")
-
         raise ProviderError(
             "All configured LLM providers failed"
             + (f" for task {expected_task!r}" if expected_task else "")
-            + ": "
-            + " | ".join(errors)
+            + ": " + " | ".join(errors)
         )
 
     def generate_json(self, prompt: str, max_output_tokens: int = 4096) -> str:
         return self._generate(prompt, max_output_tokens)
 
-    def generate_json_validated(
-        self,
-        prompt: str,
-        expected_task: str,
-        max_output_tokens: int = 4096,
-    ) -> str:
+    def generate_json_validated(self, prompt: str, expected_task: str,
+                                max_output_tokens: int = 4096) -> str:
         return self._generate(prompt, max_output_tokens, expected_task=expected_task)
 
 
 def check_provider_connectivity() -> dict[str, str]:
-    """Make a minimal live request to each configured provider independently."""
     configured = []
     if os.getenv("GEMINI_API_KEY", "").strip():
         configured.append(GeminiProvider())
     if os.getenv("GROQ_API_KEY", "").strip():
         configured.append(GroqProvider())
     if not configured:
-        raise ProviderError(
-            "No API keys loaded. Add GEMINI_API_KEY and/or GROQ_API_KEY to .env."
-        )
-
+        raise ProviderError("No API keys loaded. Add GEMINI_API_KEY and/or GROQ_API_KEY to .env.")
     prompt = 'Return exactly this JSON object: {"connectivity":"ok"}'
     results = {}
     for provider in configured:
