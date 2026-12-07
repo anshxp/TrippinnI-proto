@@ -56,14 +56,15 @@ class CsvReader:
         self,
         file_path: str | Path,
         chunksize: int = 100000,
+        max_rows: int | None = None,
         prefix_fraction: float = 1.0,
         total_rows: int | None = None,
     ) -> Iterator[pd.DataFrame]:
-        """Read only the deterministic first prefix of a CSV.
+        """Read a bounded prefix of a CSV without scanning later rows.
 
-        ``prefix_fraction`` is converted to an exact row limit using the
-        supplied dataset row count. Pandas then stops parsing at that
-        limit, so the remaining source rows are never scanned.
+        When max_rows is provided, it takes precedence and pandas stops after
+        that many data rows. The legacy fraction arguments remain supported
+        for existing callers.
         """
         file_path = Path(file_path)
 
@@ -75,16 +76,21 @@ class CsvReader:
 
         if chunksize <= 0:
             raise ValueError("chunksize must be greater than zero")
-        if not 0 < prefix_fraction <= 1:
-            raise ValueError("prefix_fraction must be in the interval (0, 1]")
-        if prefix_fraction < 1.0 and (total_rows is None or total_rows <= 0):
-            raise ValueError(
-                "total_rows is required when reading a prefix smaller than 100%"
-            )
+        if max_rows is not None and max_rows <= 0:
+            raise ValueError("max_rows must be greater than zero")
+        if max_rows is None:
+            if not 0 < prefix_fraction <= 1:
+                raise ValueError("prefix_fraction must be in the interval (0, 1]")
+            if prefix_fraction < 1.0 and (total_rows is None or total_rows <= 0):
+                raise ValueError(
+                    "total_rows is required when reading a prefix smaller than 100%"
+                )
 
         options = self._read_options(chunksize=chunksize)
 
-        if prefix_fraction < 1.0:
+        if max_rows is not None:
+            options["nrows"] = int(max_rows)
+        elif prefix_fraction < 1.0:
             options["nrows"] = max(1, int(total_rows * prefix_fraction))
 
         return pd.read_csv(file_path, **options)
