@@ -55,9 +55,8 @@ OLLAMA_NUM_CTX = int(os.getenv("TRIPPINNI_OLLAMA_NUM_CTX", str(DEFAULT_OLLAMA_NU
 # per file (or all rows when the file contains fewer than 20,000).
 PROFILE_MAX_ROWS = int(os.getenv("TRIPPINNI_PROFILE_MAX_ROWS", "20000"))
 
-# Small unknown-row-count CSVs can be counted once before applying the prefix.
-# This keeps tiny metadata tables such as provider.csv.gz exact without
-# introducing a full scan for large tables.
+# Retained for explicit small-file row-count operations; capped profiling
+# does not count the full source before reading its first PROFILE_MAX_ROWS.
 CSV_ROW_COUNT_FALLBACK_MAX_MB = 10
 
 # Quality detectors still receive a bounded in-memory sample.
