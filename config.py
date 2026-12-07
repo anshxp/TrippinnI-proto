@@ -34,8 +34,8 @@ CSV_CHUNK_SIZE = int(os.getenv("TRIPPINNI_CSV_CHUNK_SIZE", str(DEFAULT_CSV_CHUNK
 # Keep in-memory detection samples only when explicitly requested; reports are persisted to disk.
 RETAIN_DETECTION_SAMPLES = os.getenv("TRIPPINNI_RETAIN_DETECTION_SAMPLES", "0").strip().lower() in {"1", "true", "yes"}
 
-# LLM-guided preprocessing is opt-in and row-bounded. The orchestrator uses
-# PROFILE_PREFIX_FRACTION and calls the local model for each selected chunk.
+# LLM-guided preprocessing is opt-in and independently row-bounded.
+# It uses PREPROCESSING_MAX_ROWS and does not depend on the profiling row cap.
 PREPROCESSING_ENABLED = os.getenv("TRIPPINNI_PREPROCESSING_ENABLED", "0").strip().lower() in {"1", "true", "yes"}
 PREPROCESSING_CHUNK_SIZE = int(os.getenv("TRIPPINNI_PREPROCESSING_CHUNK_SIZE", "1000"))
 # Independent hard cap: preprocessing must not inherit the much larger profiling prefix.
