@@ -326,41 +326,13 @@ class Orchestrator:
             print(f"  Preprocessing already exists for {table}: {expected_output}")
             return
 
-        # Use official row counts where available; count only small unknown tables.
-        total_rows = self._get_mimic_row_count(table)
-        if total_rows <= 0 and loader is not None and hasattr(loader, "get_row_count"):
-            try:
-                total_rows = loader.get_row_count(
-                    table, max_file_size_mb=config.CSV_ROW_COUNT_FALLBACK_MAX_MB
-                )
-            except (OSError, ValueError):
-                total_rows = 0
-        if total_rows <= 0:
-            try:
-                print(
-                    f"  Counting rows in {source_path.name} with bounded memory "
-                    "to determine the 10% prefix (no rows are sent to Qwen)."
-                )
-                total_rows = count_csv_rows(
-                    source_path,
-                    chunksize=config.PREPROCESSING_ROW_COUNT_CHUNK_SIZE,
-                )
-            except (OSError, ValueError, pd.errors.ParserError) as exc:
-                print(
-                    f"  Preprocessing skipped for {table}: could not determine "
-                    f"row count safely: {type(exc).__name__}: {exc}"
-                )
-                return
-        if total_rows <= 0:
-            print(f"  Preprocessing skipped for {table}: source has no data rows")
-            return
-        prefix_rows = max(1, int(total_rows * config.PROFILE_PREFIX_FRACTION))
-        max_rows = min(prefix_rows, config.PREPROCESSING_MAX_ROWS)
+        # Preprocessing has its own fixed cap. Do not scan the full source to
+        # calculate a percentage-based prefix; the chunk reader stops at max_rows.
+        max_rows = config.PREPROCESSING_MAX_ROWS
         context_metadata = self._preprocessing_context_metadata(table)
         print(
             f"  Stage: LLM-guided preprocessing | source: {source_path.name} | "
-            f"prefix: first {max_rows:,}/{total_rows:,} rows "
-            f"({max_rows / total_rows:.3%} of source; hard cap {config.PREPROCESSING_MAX_ROWS:,} rows)"
+            f"maximum rows: first {max_rows:,} (or all rows if the file is shorter)"
         )
         try:
             summary = run_csv_chunks(
