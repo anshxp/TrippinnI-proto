@@ -350,3 +350,22 @@ Deployment/reference comparison is available through QualityDetector.run(dataset
 The detector performs deterministic bootstrap resampling of the evaluated sample and measures sensitivity of the overall missingness rate. The result reports bootstrap mean, standard deviation, and range. This is a data-quality stability signal, not a full causal or model-performance robustness analysis.
 
 All thresholds are configurable in config.py. These dimensions are evaluated on the bounded detection sample when the normal MIMIC-IV pipeline is used; they should therefore be interpreted as sample-level evidence rather than exact full-table population estimates.
+
+
+## LLM-guided file analysis: rate limits and resumability
+
+The optional hosted-provider analysis runs four independent tasks per file. Provider calls use separate pacing controls: Gemini defaults to a 4.2-second minimum interval, while Groq uses a rolling, estimated token-per-minute budget. HTTP 429 responses are retried with exponential fallback delays and provider `Retry-After` / reset hints when available. If one provider remains unavailable, the router attempts the next configured provider.
+
+Successful, schema-validated task outputs are checkpointed under `outputs/llm_guided/guidance/.llm_cache/<table>/<task>.json`. Cache keys include the task prompt (therefore the file profile and global schema evidence), model names, and cache version. Failed tasks are not cached. R-running the same analysis reuses valid completed tasks and retries only missing or invalid checkpoints. The completed four-task artifact is written only after every task succeeds.
+
+An append-only per-file audit log is written to `outputs/llm_guided/guidance/audit/<table>_llm_audit.jsonl`; it records task starts/success/failure, cache hits, provider selection/failover, throttle waits, 429 retries, and final completion. These logs contain task/provider metadata and errors; review them before sharing externally.
+
+Optional `.env` controls (defaults shown):
+
+- `TRIPPINNI_GEMINI_MIN_INTERVAL_SECONDS=4.2`
+- `TRIPPINNI_GROQ_TPM_LIMIT=8000`
+- `TRIPPINNI_GROQ_COMPLETION_TOKEN_RESERVE=1200`
+- `TRIPPINNI_LLM_429_MAX_RETRIES=5`
+- `TRIPPINNI_LLM_RETRY_MAX_WAIT_SECONDS=120`
+
+Groq token pacing is an estimate, not an exact provider token counter; actual usage and account limits can differ. The provider's 429 response remains authoritative. Hosted analysis sends aggregate profiling/schema metadata, not source rows. Do not include direct identifiers, free-text clinical notes, or patient-level records in prompts.
