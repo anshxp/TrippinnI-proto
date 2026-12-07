@@ -20,11 +20,10 @@ from preprocessing.runtime import run_dataframe
 
 
 def count_csv_rows(input_path: str | Path, *, chunksize: int = 100_000) -> int:
-    """Count data rows with bounded memory for any supported CSV/CSV.GZ.
+    """Count data rows with bounded memory when an explicit full count is needed.
 
-    This reads the file to establish an exact 10% prefix boundary, but it does
-    not retain the table in memory and does not send row data to the LLM.
-    Known row counts should be used when available to avoid a second scan.
+    The main profiling and preprocessing paths use fixed row caps and should
+    not call this helper to establish a percentage-based prefix.
     """
     source = Path(input_path)
     if not source.is_file():
