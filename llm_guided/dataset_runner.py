@@ -24,16 +24,27 @@ def read_prefix(path: str | Path, rows: int = PREFIX_ROWS) -> pd.DataFrame:
     raise ValueError(f"Unsupported LLM-guided source format: {source.name}")
 
 
+def read_schema_columns(path: str | Path) -> list[str]:
+    """Read only the source schema; do not consume 20k rows for the inventory."""
+    source = Path(path)
+    suffixes = "".join(source.suffixes).lower()
+    if suffixes.endswith((".csv", ".csv.gz")):
+        columns = pd.read_csv(source, nrows=0).columns
+    elif source.suffix.lower() == ".json":
+        columns = pd.read_json(source, lines=True, nrows=1).columns
+    else:
+        raise ValueError(f"Unsupported LLM-guided source format: {source.name}")
+    return [str(column) for column in columns]
+
+
 def build_global_schema_map(files: dict[str, str | Path]) -> dict[str, Any]:
     """Return the deliberately minimal, dataset-wide file/column inventory."""
     entries = []
     for table_name, source_path in sorted(files.items()):
-        frame = read_prefix(source_path)
         entries.append({
             "file_name": Path(source_path).name,
-            "columns": [str(column) for column in frame.columns],
+            "columns": read_schema_columns(source_path),
         })
-        del frame
     return {"files": entries}
 
 
