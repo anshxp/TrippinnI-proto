@@ -63,8 +63,11 @@ git-ignored secrets file. Model IDs can be changed through `GEMINI_MODEL` and
 
 - LLM-guided analysis is disabled by default. It must be explicitly enabled
   because it makes external API calls and may incur quota usage.
-- The existing general profiling pipeline remains unchanged. The new
-  LLM-guided profiling reports are a separate, exact 20,000-row-prefix view.
+- The main profiler and quality detectors operate on the same deterministic
+  first 20,000 source rows (or all rows when a file is shorter). The LLM-specific
+  aggregate profile is a separate report over that same prefix.
+- The global schema inventory reads CSV headers only; it does not scan 20,000
+  rows merely to discover column names.
 - Only aggregate profiling metadata is sent to the LLM. Source rows are never
   included in prompts.
 - Aggregate metadata and column names can still be sensitive. Do not send PHI,
