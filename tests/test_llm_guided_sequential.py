@@ -21,7 +21,7 @@ class _SelectionProvider:
         )[0]
         remaining = json.loads(remaining_line)
         selected = next(name for name in self.order if name in remaining)
-        self.calls.append((selected, "COMPLETED_TABLE_SUMMARIES=" in prompt))
+        self.calls.append((selected, "COMPLETED_TABLE_SUMMARIES=" in prompt, prompt))
         return json.dumps({
             "task": "file_selection",
             "selected_file": selected,
