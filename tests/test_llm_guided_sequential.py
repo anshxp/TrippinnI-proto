@@ -12,10 +12,12 @@ from llm_guided.dataset_runner import run_dataset_llm_guidance
 class _SelectionProvider:
     def __init__(self):
         self.calls = []
+        self.output_token_limits = []
         self.order = ["table_c", "table_a", "table_b", "table_d", "table_e"]
 
-    def generate_json_validated(self, prompt, expected_task):
+    def generate_json_validated(self, prompt, expected_task, max_output_tokens=4096):
         self.assert_task = expected_task
+        self.output_token_limits.append(max_output_tokens)
         remaining_line = prompt.split("REMAINING_TABLES=", 1)[1].split(
             "\nCOMPLETED_TABLE_SUMMARIES=", 1
         )[0]
@@ -86,6 +88,7 @@ class SequentialWorkflowTests(unittest.TestCase):
             self.assertEqual(result["selection_order"], expected)
             self.assertEqual(processed_order, expected)
             self.assertEqual(len(provider.calls), 5)
+            self.assertEqual(provider.output_token_limits, [512] * 5)
             first_prompt = provider.calls[0][2]
             self.assertIn("INITIAL_PROFILE_SUMMARIES=", first_prompt)
             self.assertIn('"semantic_type_counts":{"numeric":1}', first_prompt)
@@ -103,7 +106,7 @@ class SequentialWorkflowTests(unittest.TestCase):
 
     def test_selection_failure_writes_failure_report_without_processing(self):
         class FailingProvider:
-            def generate_json_validated(self, prompt, expected_task):
+            def generate_json_validated(self, prompt, expected_task, max_output_tokens=4096):
                 raise RuntimeError("all providers unavailable")
 
         with tempfile.TemporaryDirectory() as temp:
