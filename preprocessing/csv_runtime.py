@@ -14,6 +14,7 @@ from typing import Any
 
 import pandas as pd
 
+import config
 from llm_guided.providers import ProviderRouter
 from preprocessing.runtime import run_dataframe
 
@@ -71,7 +72,7 @@ def run_csv_chunks(
 
     # Reuse one router across chunks so Gemini/Groq pacing and failover state
     # are shared for the complete table run.
-    provider = provider or ProviderRouter()
+    provider = provider or ProviderRouter(preferred_provider=config.PREPROCESSING_PROVIDER)
     chunk_reports: list[dict[str, Any]] = []
     chunk_paths: list[Path] = []
     output_columns: list[str] = []
@@ -175,7 +176,7 @@ def main() -> None:
         args.input_csv,
         output_dir=args.output_dir,
         chunksize=args.chunksize,
-        provider=ProviderRouter(),
+        provider=ProviderRouter(preferred_provider=config.PREPROCESSING_PROVIDER),
         max_iterations=args.max_iterations,
         allow_imputation=args.allow_imputation,
         max_rows=args.max_rows,
