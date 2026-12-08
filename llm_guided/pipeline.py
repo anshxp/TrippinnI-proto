@@ -23,7 +23,7 @@ class LLMGuidedPipeline:
     """Runs four independent LLM stages with validated task checkpoints."""
 
     def __init__(self, provider=None):
-        self.provider = provider or ProviderRouter()
+        self.provider = provider or ProviderRouter(preferred_provider=os.getenv("TRIPPINNI_LLM_GUIDED_PROVIDER", "gemini"))
 
     @staticmethod
     def _parse_json(raw: str, task: str) -> dict[str, Any]:
