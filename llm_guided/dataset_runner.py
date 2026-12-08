@@ -348,8 +348,8 @@ def run_dataset_llm_guidance(
     guidance_dir = output / "guidance"
     archived_report_path = guidance_dir / "runs" / f"sequential_run_{run_id}.json"
     latest_report_path = guidance_dir / "sequential_run_report.json"
-    _write_json(archived_report_path, report)
-    _write_json(latest_report_path, report)
     report["run_report"] = str(archived_report_path)
     report["latest_run_report"] = str(latest_report_path)
+    _write_json(archived_report_path, report)
+    _write_json(latest_report_path, report)
     return report
