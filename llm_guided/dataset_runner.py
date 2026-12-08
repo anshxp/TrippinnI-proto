@@ -8,6 +8,7 @@ import pandas as pd
 
 import config
 from llm_guided.pipeline import LLMGuidedPipeline
+from llm_guided.providers import ProviderRouter
 from preprocessing.csv_runtime import run_csv_chunks
 
 PREFIX_ROWS = config.PROFILE_MAX_ROWS
@@ -208,6 +209,13 @@ def run_dataset_llm_guidance(
     # The hosted Gemini/Groq router selects table order and is reused by the
     # hosted registered-action planner for every chunk.
     llm = pipeline or LLMGuidedPipeline()
+    # Table selection and preprocessing can prefer different hosted providers.
+    # Keep injected test/custom providers intact; production routers are split.
+    preprocessing_provider = (
+        ProviderRouter(preferred_provider=config.PREPROCESSING_PROVIDER)
+        if isinstance(llm.provider, ProviderRouter)
+        else llm.provider
+    )
     remaining = sorted(files)
     completed = []
     results = {}
@@ -253,7 +261,7 @@ def run_dataset_llm_guidance(
                 source,
                 output_dir=processing_dir / table,
                 chunksize=config.PREPROCESSING_CHUNK_SIZE,
-                provider=llm.provider,
+                provider=preprocessing_provider,
                 max_iterations=config.PREPROCESSING_MAX_ITERATIONS,
                 allow_imputation=config.PREPROCESSING_ALLOW_IMPUTATION,
                 max_rows=PREFIX_ROWS,
