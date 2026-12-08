@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+import config
 from llm_guided.prompts import build_prompt
 from llm_guided.providers import ProviderRouter
 
@@ -23,7 +24,7 @@ class LLMGuidedPipeline:
     """Runs four independent LLM stages with validated task checkpoints."""
 
     def __init__(self, provider=None):
-        self.provider = provider or ProviderRouter(preferred_provider=os.getenv("TRIPPINNI_LLM_GUIDED_PROVIDER", "gemini"))
+        self.provider = provider or ProviderRouter(preferred_provider=config.LLM_GUIDED_PROVIDER)
 
     @staticmethod
     def _parse_json(raw: str, task: str) -> dict[str, Any]:
