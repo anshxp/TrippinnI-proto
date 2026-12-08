@@ -3,6 +3,8 @@ from __future__ import annotations
 import json, time, uuid
 from pathlib import Path
 import pandas as pd
+import config
+from llm_guided.providers import ProviderRouter
 from preprocessing.agent import HostedLLMPlanner
 from preprocessing.registry import build_action_registry, profile_dataframe
 
@@ -19,7 +21,7 @@ def run_dataframe(df: pd.DataFrame, *, file_name: str, output_dir: str | Path, p
     specs,handlers=build_action_registry()
     if not allow_imputation: specs=[s for s in specs if s.name!="median_imputation"]
     spec_map={s.name:s for s in specs}
-    planner=HostedLLMPlanner(provider=provider)
+    planner=HostedLLMPlanner(provider=provider or ProviderRouter(preferred_provider=config.PREPROCESSING_PROVIDER))
     working=df.copy(deep=True)
     profile=profile_dataframe(working)
     history=[]; reports=[]; run_id=uuid.uuid4().hex
