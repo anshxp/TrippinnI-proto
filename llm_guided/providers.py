@@ -290,6 +290,7 @@ class ProviderRouter(LLMProvider):
                 "No LLM API key found. Set GEMINI_API_KEY and/or GROQ_API_KEY in .env."
             )
         self.last_provider: str | None = None
+        self.last_model: str | None = None
 
     @property
     def events(self) -> list[dict]:
@@ -318,6 +319,7 @@ class ProviderRouter(LLMProvider):
                         f"Response JSON task mismatch: expected {expected_task!r}, got {parsed.get('task')!r}"
                     )
                 self.last_provider = provider.name
+                self.last_model = getattr(provider, "model", None)
                 provider_events = getattr(provider, "events", []) or []
                 self._events.extend(provider_events)
                 if hasattr(provider, "events"):
