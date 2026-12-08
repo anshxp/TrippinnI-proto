@@ -44,6 +44,7 @@ class SequentialWorkflowTests(unittest.TestCase):
             processed_order = []
 
             def fake_run_csv_chunks(source, *, output_dir, **kwargs):
+                self.assertEqual(kwargs["max_rows"], 20_000)
                 source = Path(source)
                 target_dir = Path(output_dir)
                 target_dir.mkdir(parents=True, exist_ok=True)
@@ -61,13 +62,36 @@ class SequentialWorkflowTests(unittest.TestCase):
 
             with patch("llm_guided.dataset_runner.run_csv_chunks", side_effect=fake_run_csv_chunks):
                 result = run_dataset_llm_guidance(
-                    files, root / "out", pipeline=pipeline, max_files=5
+                    files,
+                    root / "out",
+                    profile_reports={
+                        "table_a": {
+                            "dataset": {"table_name": "table_a", "rows": 20_000, "missing_percentage": 12.5},
+                            "summary": {"missing_columns": 1},
+                            "columns": {
+                                "value": {
+                                    "pandas_dtype": "float64",
+                                    "semantic_type": "numeric",
+                                    "null_percentage": 12.5,
+                                    "statistics": {"raw_sample_values": ["must_not_be_sent"]},
+                                }
+                            },
+                        }
+                    },
+                    pipeline=pipeline,
+                    max_files=5,
                 )
 
             expected = ["table_c", "table_a", "table_b", "table_d", "table_e"]
             self.assertEqual(result["selection_order"], expected)
             self.assertEqual(processed_order, expected)
             self.assertEqual(len(provider.calls), 5)
+            first_prompt = provider.calls[0][2]
+            self.assertIn("INITIAL_PROFILE_SUMMARIES=", first_prompt)
+            self.assertIn('"semantic_type":"numeric"', first_prompt)
+            self.assertNotIn("must_not_be_sent", first_prompt)
+            self.assertEqual(result["preprocessing_row_limit"], 20_000)
+            self.assertTrue(Path(result["initial_profile_summaries"]).is_file())
             self.assertEqual(result["files_selected"], 5)
             self.assertEqual(result["remaining_files"], ["table_f"])
             for table in expected:
