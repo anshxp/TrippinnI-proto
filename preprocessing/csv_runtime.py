@@ -70,7 +70,8 @@ def run_csv_chunks(
 
     # Reuse one router across chunks so Gemini/Groq pacing and failover state
     # are shared for the complete table run.
-    provider = provider or ProviderRouter()\n    chunk_reports: list[dict[str, Any]] = []
+    provider = provider or ProviderRouter()
+    chunk_reports: list[dict[str, Any]] = []
     chunk_paths: list[Path] = []
     output_columns: list[str] = []
     total_rows = 0
@@ -143,6 +144,7 @@ def run_csv_chunks(
         "output_columns": output_columns,
         "configured_providers": [getattr(p, "name", "unknown") for p in getattr(provider, "providers", [])],
         "last_provider": getattr(provider, "last_provider", None),
+        "last_model": getattr(provider, "last_model", None),
         "allow_imputation": allow_imputation,
         "chunk_reports": chunk_reports,
         "note": (
