@@ -172,7 +172,9 @@ def _select_next_file(
         "\nREMAINING_TABLES=" + json.dumps(remaining, ensure_ascii=False) +
         "\nCOMPLETED_TABLE_SUMMARIES=" + json.dumps(completed, ensure_ascii=False, separators=(",", ":"))
     )
-    raw = llm.provider.generate_json_validated(prompt, expected_task="file_selection")
+    raw = llm.provider.generate_json_validated(
+        prompt, expected_task="file_selection", max_output_tokens=512
+    )
     result = json.loads(raw)
     result["provider"] = getattr(llm.provider, "last_provider", None)
     result["model"] = getattr(llm.provider, "last_model", None)
