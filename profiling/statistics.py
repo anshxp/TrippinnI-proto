@@ -12,7 +12,7 @@ class StatisticsProfiler:
     RESERVOIR_SIZE = 5000
 
     def profile(self, series: pd.Series) -> dict:
-        if pd.api.types.is_numeric_dtype(series):
+        if pd.api.types.is_numeric_dtype(series) and not pd.api.types.is_bool_dtype(series):
             return self.profile_numeric(series)
         return self.profile_categorical(series)
 
@@ -36,7 +36,7 @@ class StatisticsProfiler:
         state["missing"] += int(series.isna().sum())
 
         if state["is_numeric"]:
-            values = pd.to_numeric(series, errors="coerce").dropna()
+            values = pd.to_numeric(series, errors="coerce").dropna().astype("float64")
             n = int(values.size)
             if n == 0:
                 return
@@ -177,7 +177,7 @@ class StatisticsProfiler:
             return candidates[0], frequency
 
     def profile_numeric(self, series: pd.Series) -> dict:
-        numeric = pd.to_numeric(series, errors="coerce")
+        numeric = pd.to_numeric(series, errors="coerce").astype("float64")
         q1, q2, q3 = numeric.quantile(0.25), numeric.quantile(0.50), numeric.quantile(0.75)
         return {
             "count": int(numeric.count()),
