@@ -145,6 +145,7 @@ def run_csv_chunks(
         "rows_processed": total_rows,
         "output_columns": output_columns,
         "configured_providers": [getattr(p, "name", "unknown") for p in getattr(provider, "providers", [])],
+        "preferred_provider": getattr(provider, "preferred_provider", None),
         "last_provider": getattr(provider, "last_provider", None),
         "last_model": getattr(provider, "last_model", None),
         "allow_imputation": allow_imputation,
