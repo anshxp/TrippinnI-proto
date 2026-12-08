@@ -46,24 +46,18 @@ class ActionResult:
     finished_at: float = 0.0
 
 
-class OllamaPlanner:
-    """Small local planner client using the configured hardware-profile model."""
+class HostedLLMPlanner:
+    """Hosted Gemini/Groq planner over an explicit preprocessing action allow-list.
 
-    def __init__(
-        self,
-        model: str | None = None,
-        base_url: str | None = None,
-        timeout_seconds: int | None = None,
-        num_ctx: int | None = None,
-    ) -> None:
-        self.model = model or os.getenv("TRIPPINNI_LLM_MODEL", config.LLM_MODEL)
-        self.base_url = (base_url or os.getenv(
-            "TRIPPINNI_OLLAMA_URL", "http://localhost:11434"
-        )).rstrip("/")
-        self.timeout_seconds = timeout_seconds or int(os.getenv("TRIPPINNI_OLLAMA_TIMEOUT_SECONDS", "90"))
-        self.num_ctx = num_ctx or int(os.getenv("TRIPPINNI_OLLAMA_NUM_CTX", str(config.OLLAMA_NUM_CTX)))
-        if self.num_ctx < 512:
-            raise ValueError("Ollama context size must be at least 512 tokens.")
+    The provider returns JSON recommendations only. Python validates the
+    decision and executes registered handlers; source rows are never sent.
+    """
+
+    def __init__(self, provider=None) -> None:
+        if provider is None:
+            from llm_guided.providers import ProviderRouter
+            provider = ProviderRouter()
+        self.provider = provider
 
     def choose_action(
         self,
@@ -72,27 +66,23 @@ class OllamaPlanner:
         history: list[dict[str, Any]],
         context_metadata: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        """Return one JSON action decision; never return executable code."""
         action_catalog = [asdict(item) for item in actions]
         system_prompt = (
             "You are TrippinnI's healthcare data preprocessing planner. "
             "Choose at most ONE action from the supplied allow-list per turn. "
-            "The action field must exactly match one name in available_actions, " 
-            "or be stop. Relationship registration and schema registration are " 
-            "not preprocessing actions unless explicitly listed. Never invent " 
-            "action names or parameters. Preserve clinical meaning, "
-            "patient/encounter links, repeated measurements, and temporal order. "
-            "Do not recommend deletion, imputation, capping, or value correction "
-            "unless the selected registered action explicitly supports it and "
-            "its policy permits it. If evidence is insufficient, choose stop or "
-            "review. Return JSON only with keys action, parameters, rationale, "
-            "stop. Use action='stop' when no justified action remains."
+            "The action field must exactly match one name in available_actions, "
+            "or be stop. Never invent action names or parameters. Preserve "
+            "clinical meaning, patient/encounter links, repeated measurements, "
+            "and temporal order. Do not recommend deletion, imputation, capping, "
+            "or value correction unless the selected registered action explicitly "
+            "supports it and its policy permits it. If evidence is insufficient, "
+            "choose stop. Return JSON only with keys action, parameters, rationale, stop. "
+            "Use action='stop' when no justified action remains."
         )
         user_payload = {
             "profile_summary": profile,
             "available_actions": action_catalog,
             "recent_action_history": history[-8:],
-            # Aggregate profiles/schema/relationship metadata only; never raw patient rows.
             "cross_table_context_metadata": context_metadata or {},
             "allowed_action_names": [item.name for item in actions],
             "required_output_schema": {
@@ -102,25 +92,21 @@ class OllamaPlanner:
                 "stop": False,
             },
         }
-        response = requests.post(
-            f"{self.base_url}/api/chat",
-            json={
-                "model": self.model,
-                "stream": False,
-                "format": "json",
-                "messages": [
-                    {"role": "system", "content": system_prompt},
-                    {"role": "user", "content": json.dumps(user_payload, default=str)},
-                ],
-                "options": {"temperature": 0.1, "num_ctx": self.num_ctx},
-            },
-            timeout=self.timeout_seconds,
+        prompt = (
+            system_prompt + "\nINPUT_JSON=" +
+            json.dumps(user_payload, ensure_ascii=False, default=str)
         )
-        response.raise_for_status()
-        content = response.json()["message"]["content"]
-        decision = json.loads(content)
+        raw = self.provider.generate_json(prompt, max_output_tokens=2048)
+        try:
+            decision = json.loads(raw)
+        except (TypeError, json.JSONDecodeError) as exc:
+            raise ValueError("Hosted planner returned invalid JSON.") from exc
         if not isinstance(decision, dict):
             raise ValueError("Planner response must be a JSON object.")
+        if not isinstance(decision.get("action"), str):
+            raise ValueError("Planner response must contain a string action.")
+        if not isinstance(decision.get("parameters", {}), dict):
+            raise ValueError("Planner parameters must be a JSON object.")
         return decision
 
 
@@ -136,7 +122,7 @@ class IterativePreprocessingAgent:
 
     def __init__(
         self,
-        planner: OllamaPlanner,
+        planner: HostedLLMPlanner,
         actions: list[ActionSpec],
         action_handlers: dict[str, Callable[..., dict[str, Any]]],
         profile_fn: Callable[[Any], dict[str, Any]],
