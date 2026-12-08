@@ -140,3 +140,5 @@ OUTPUT_ROOT = WORK_ROOT / "outputs"
 # metadata to configured hosted inference providers.
 LLM_GUIDED_ENABLED = os.getenv("TRIPPINNI_LLM_GUIDED_ENABLED", "0").strip().lower() in {"1", "true", "yes"}
 LLM_GUIDED_PREFIX_ROWS = 20_000
+# Maximum tables selected and preprocessed by one LLM-guided run.
+LLM_GUIDED_MAX_FILES = int(os.getenv("TRIPPINNI_LLM_GUIDED_MAX_FILES", "5"))
