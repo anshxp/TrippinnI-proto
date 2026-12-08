@@ -61,5 +61,17 @@ class ProviderTests(unittest.TestCase):
         self.assertEqual(request["json"]["reasoning_format"], "hidden")
 
 
+    def test_groq_tpm_guard_uses_token_estimate_and_selection_sized_completion(self):
+        with patch.dict(os.environ, {
+            "GROQ_API_KEY": "test-key",
+            "TRIPPINNI_GROQ_TPM_LIMIT": "8000",
+            "TRIPPINNI_GROQ_COMPLETION_TOKEN_RESERVE": "1200",
+        }), patch("llm_guided.providers._estimate_prompt_tokens", return_value=7400):
+            provider = GroqProvider()
+            provider._throttle("x" * 30000, max_output_tokens=512)
+
+        self.assertEqual(provider._token_reservations[-1][1], 7912)
+
+
 if __name__ == "__main__":
     unittest.main()
