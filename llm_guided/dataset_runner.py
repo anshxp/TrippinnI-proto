@@ -1,6 +1,9 @@
 from __future__ import annotations
 
 import json
+import traceback
+import uuid
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -172,16 +175,31 @@ def _select_next_file(
         "\nREMAINING_TABLES=" + json.dumps(remaining, ensure_ascii=False) +
         "\nCOMPLETED_TABLE_SUMMARIES=" + json.dumps(completed, ensure_ascii=False, separators=(",", ":"))
     )
-    raw = llm.provider.generate_json_validated(
-        prompt, expected_task="file_selection", max_output_tokens=512
+    # A bounded correction retry handles occasional stale selections without
+    # allowing the model to reprocess a table or terminating the whole run.
+    feedback = ""
+    for attempt in range(2):
+        raw = llm.provider.generate_json_validated(
+            prompt + feedback, expected_task="file_selection", max_output_tokens=512
+        )
+        result = json.loads(raw)
+        if not isinstance(result, dict):
+            raise ValueError("LLM table-selection response must be a JSON object.")
+        selected = result.get("selected_file")
+        if selected == "STOP" or selected in remaining:
+            result["provider"] = getattr(llm.provider, "last_provider", None)
+            result["model"] = getattr(llm.provider, "last_model", None)
+            result["selection_attempts"] = attempt + 1
+            return result
+        feedback = (
+            "\\nVALIDATION_FEEDBACK=Your previous selection "
+            + json.dumps(selected, ensure_ascii=False)
+            + " is not in REMAINING_TABLES. Select exactly one name from REMAINING_TABLES "
+            + "or STOP. Do not repeat completed or failed tables.\\n"
+        )
+    raise ValueError(
+        f"LLM returned an unknown/already completed table after 2 attempts: {selected!r}"
     )
-    result = json.loads(raw)
-    result["provider"] = getattr(llm.provider, "last_provider", None)
-    result["model"] = getattr(llm.provider, "last_model", None)
-    selected = result.get("selected_file")
-    if selected != "STOP" and selected not in remaining:
-        raise ValueError(f"LLM selected unknown/already completed table: {selected!r}")
-    return result
 
 
 def run_dataset_llm_guidance(
@@ -196,8 +214,11 @@ def run_dataset_llm_guidance(
         raise ValueError("max_files must be positive")
     output = Path(output_dir)
     output.mkdir(parents=True, exist_ok=True)
+    run_id = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ") + "_" + uuid.uuid4().hex[:8]
+    run_root = output / "runs" / run_id
+    run_root.mkdir(parents=True, exist_ok=False)
     schema_map = build_global_schema_map(files)
-    schema_path = output / "global_schema_map.json"
+    schema_path = run_root / "global_schema_map.json"
     _write_json(schema_path, schema_map)
 
     initial_profiles = {
@@ -205,7 +226,7 @@ def run_dataset_llm_guidance(
         for table in sorted(files)
         if profile_reports and isinstance(profile_reports.get(table), dict)
     }
-    initial_profiles_path = output / "profiling" / "initial_profile_summaries.json"
+    initial_profiles_path = run_root / "profiling" / "initial_profile_summaries.json"
     _write_json(initial_profiles_path, initial_profiles)
 
     # The hosted Gemini/Groq router selects table order and is reused by the
@@ -222,8 +243,8 @@ def run_dataset_llm_guidance(
     completed = []
     results = {}
     errors = {}
-    reports_dir = output / "profiling"
-    processing_dir = output / "sequential_preprocessing"
+    reports_dir = run_root / "profiling"
+    processing_dir = run_root / "sequential_preprocessing"
     reports_dir.mkdir(parents=True, exist_ok=True)
     processing_dir.mkdir(parents=True, exist_ok=True)
 
@@ -294,12 +315,17 @@ def run_dataset_llm_guidance(
         except Exception as exc:
             error = f"{type(exc).__name__}: {exc}"
             errors[table] = error
+            trace = traceback.format_exc()
+            print(f"  Preprocessing failed for {table}: {error}")
+            traceback.print_exc()
             completed.append({"table": table, "status": "failed", "selection_rationale": decision.get("rationale", ""), "selection_provider": decision.get("provider"), "selection_model": decision.get("model"), "error": error,
-                              "pre_profile": before_profile})
+                              "traceback": trace, "pre_profile": before_profile})
         remaining.remove(table)
 
     report = {
-        "workflow_version": "sequential-file-preprocessing-1.0",
+        "workflow_version": "sequential-file-preprocessing-1.1",
+        "run_id": run_id,
+        "run_directory": str(run_root),
         "max_files": max_files,
         "files_selected": len(results) + sum(1 for key in errors if not key.startswith("__")),
         "schema_map": str(schema_path),
@@ -319,7 +345,11 @@ def run_dataset_llm_guidance(
                 "the local deterministic Python runtime validates, executes, and re-profiles after each committed action. "
                 "Preprocessing is limited to the same first-row prefix as profiling. Source files are never overwritten.",
     }
-    report_path = output / "guidance" / "sequential_run_report.json"
-    _write_json(report_path, report)
-    report["run_report"] = str(report_path)
+    guidance_dir = output / "guidance"
+    archived_report_path = guidance_dir / "runs" / f"sequential_run_{run_id}.json"
+    latest_report_path = guidance_dir / "sequential_run_report.json"
+    _write_json(archived_report_path, report)
+    _write_json(latest_report_path, report)
+    report["run_report"] = str(archived_report_path)
+    report["latest_run_report"] = str(latest_report_path)
     return report
