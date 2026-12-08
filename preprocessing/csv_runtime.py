@@ -14,7 +14,6 @@ from typing import Any
 
 import pandas as pd
 
-import config
 from preprocessing.runtime import run_dataframe
 
 
