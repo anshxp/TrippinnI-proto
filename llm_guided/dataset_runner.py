@@ -61,7 +61,7 @@ def _profile_prefix(table: str, frame: pd.DataFrame, stage: str) -> dict[str, An
             "null_percentage": round(float(series.isna().mean() * 100), 4) if count else 0.0,
             "distinct_count": int(series.nunique(dropna=True)),
         }
-        if pd.api.types.is_numeric_dtype(series):
+        if pd.api.types.is_numeric_dtype(series) and not pd.api.types.is_bool_dtype(series):
             numeric = pd.to_numeric(series, errors="coerce").dropna()
             if not numeric.empty:
                 q = numeric.quantile([0.01, 0.25, 0.5, 0.75, 0.99])
@@ -192,10 +192,10 @@ def _select_next_file(
             result["selection_attempts"] = attempt + 1
             return result
         feedback = (
-            "\\nVALIDATION_FEEDBACK=Your previous selection "
+            "\nVALIDATION_FEEDBACK=Your previous selection "
             + json.dumps(selected, ensure_ascii=False)
             + " is not in REMAINING_TABLES. Select exactly one name from REMAINING_TABLES "
-            + "or STOP. Do not repeat completed or failed tables.\\n"
+            + "or STOP. Do not repeat completed or failed tables.\n"
         )
     raise ValueError(
         f"LLM returned an unknown/already completed table after 2 attempts: {selected!r}"
