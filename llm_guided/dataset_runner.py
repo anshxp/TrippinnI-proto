@@ -303,6 +303,10 @@ def run_dataset_llm_guidance(
         "schema_map": str(schema_path),
         "initial_profile_summaries": str(initial_profiles_path),
         "preprocessing_row_limit": PREFIX_ROWS,
+        "provider_preferences": {
+            "table_selection": getattr(llm.provider, "preferred_provider", None),
+            "preprocessing": getattr(preprocessing_provider, "preferred_provider", None),
+        },
         "files": results,
         "errors": errors,
         "selection_order": [item["table"] for item in completed],
