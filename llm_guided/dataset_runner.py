@@ -85,40 +85,73 @@ def _write_json(path: Path, payload: dict) -> None:
 
 
 def _compact_initial_profile(report: dict[str, Any]) -> dict[str, Any]:
-    """Keep only aggregate profile metadata; never forward sampled/raw values."""
+    """Build a small aggregate-only summary for hosted table selection.
+
+    Detailed per-column profiles remain local for audit and preprocessing.
+    No sampled values, exact cardinalities, or per-column null counts are sent.
+    """
     dataset = report.get("dataset", {}) if isinstance(report, dict) else {}
     summary = report.get("summary", {}) if isinstance(report, dict) else {}
     columns = report.get("columns", {}) if isinstance(report, dict) else {}
-    safe_dataset_fields = (
-        "table_name", "rows", "columns", "memory_usage_mb", "duplicate_rows",
-        "duplicate_percentage", "missing_cells", "missing_percentage",
-        "complete_rows", "complete_row_percentage", "numeric_columns",
-        "categorical_columns", "datetime_columns", "boolean_columns",
-    )
-    safe_column_fields = (
-        "pandas_dtype", "semantic_type", "validation_type", "unique_values",
-        "cardinality_ratio", "null_count", "null_percentage", "all_null",
-    )
-    compact_columns = {
-        str(name): {
-            key: value for key, value in details.items()
-            if key in safe_column_fields
-        }
-        for name, details in columns.items()
-        if isinstance(details, dict)
-    }
+    semantic_counts: dict[str, int] = {}
+    high_missingness = []
+    identifier_columns = []
+    for name, details in columns.items():
+        if not isinstance(details, dict):
+            continue
+        semantic = str(details.get("semantic_type") or "unknown")
+        semantic_counts[semantic] = semantic_counts.get(semantic, 0) + 1
+        try:
+            missing_pct = float(details.get("null_percentage", 0) or 0)
+        except (TypeError, ValueError):
+            missing_pct = 0.0
+        if missing_pct >= 95:
+            high_missingness.append(str(name))
+        if semantic.lower() in {"identifier", "id", "date", "datetime", "timestamp"}:
+            identifier_columns.append(str(name))
     return {
-        "dataset": {key: dataset[key] for key in safe_dataset_fields if key in dataset},
-        "summary": {
-            key: value for key, value in summary.items()
-            if key in {
-                "column_count", "missing_columns", "all_null_columns",
-                "high_cardinality_columns", "candidate_primary_key_count",
-                "candidate_foreign_key_count",
-            }
-        },
-        "columns": compact_columns,
+        "table_name": dataset.get("table_name"),
+        "rows_profiled": dataset.get("rows"),
+        "column_count": summary.get("column_count", dataset.get("columns")),
+        "missing_cells": dataset.get("missing_cells"),
+        "missing_percentage": dataset.get("missing_percentage"),
+        "complete_row_percentage": dataset.get("complete_row_percentage"),
+        "duplicate_rows": dataset.get("duplicate_rows"),
+        "duplicate_percentage": dataset.get("duplicate_percentage"),
+        "missing_column_count": summary.get("missing_columns"),
+        "all_null_column_count": summary.get("all_null_columns"),
+        "high_cardinality_column_count": summary.get("high_cardinality_columns"),
+        "semantic_type_counts": semantic_counts,
+        "columns_with_at_least_95pct_missing": high_missingness[:10],
+        "identifier_or_time_columns": identifier_columns[:10],
     }
+
+
+def _compact_completed_profile(item: dict[str, Any]) -> dict[str, Any]:
+    """Keep only aggregate post-run metadata in subsequent selection prompts."""
+    profile = item.get("post_profile") or {}
+    dataset = profile.get("dataset", {}) if isinstance(profile, dict) else {}
+    columns = profile.get("columns", {}) if isinstance(profile, dict) else {}
+    missing_cells = sum(
+        int(details.get("null_count", 0) or 0)
+        for details in columns.values() if isinstance(details, dict)
+    )
+    total_cells = int(dataset.get("source_rows_inspected", 0) or 0) * len(columns)
+    compact = {
+        "table": item.get("table"),
+        "status": item.get("status"),
+        "selection_rationale": item.get("selection_rationale", ""),
+    }
+    if profile:
+        compact.update({
+            "rows_profiled": dataset.get("source_rows_inspected"),
+            "column_count": len(columns),
+            "missing_cells": missing_cells,
+            "missing_percentage": round(100 * missing_cells / total_cells, 3) if total_cells else None,
+        })
+    if item.get("error"):
+        compact["error"] = str(item["error"])[:300]
+    return compact
 
 
 def _select_next_file(
@@ -183,7 +216,21 @@ def run_dataset_llm_guidance(
     processing_dir.mkdir(parents=True, exist_ok=True)
 
     for position in range(1, min(max_files, len(remaining)) + 1):
-        decision = _select_next_file(llm, schema_map, remaining, completed, initial_profiles)
+        try:
+            decision = _select_next_file(
+                llm, schema_map, remaining,
+                [_compact_completed_profile(item) for item in completed],
+                initial_profiles,
+            )
+        except Exception as exc:
+            errors["__table_selection__"] = f"{type(exc).__name__}: {exc}"
+            completed.append({
+                "table": "__table_selection__",
+                "status": "failed",
+                "stage": "table_selection",
+                "error": errors["__table_selection__"],
+            })
+            break
         table = decision["selected_file"]
         if table == "STOP":
             break
