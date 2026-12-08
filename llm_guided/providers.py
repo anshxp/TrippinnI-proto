@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import time
@@ -85,6 +86,22 @@ def _response_error(provider: str, response: requests.Response) -> ProviderError
     return ProviderError(f"{provider} HTTP {response.status_code}: {str(detail)[:1000]}")
 
 
+def _estimate_prompt_tokens(prompt: str, model: str = "") -> int:
+    """Estimate prompt tokens with the model tokenizer when available.
+
+    GPT-OSS uses the o200k vocabulary. Other configured models use the
+    cl100k fallback. If tiktoken is unavailable, use a conservative
+    character-based estimate with a 15% safety margin.
+    """
+    try:
+        import tiktoken
+
+        encoding_name = "o200k_base" if "gpt-oss" in model.lower() else "cl100k_base"
+        return max(1, len(tiktoken.get_encoding(encoding_name).encode(prompt)))
+    except Exception:
+        return max(1, math.ceil((len(prompt) / 4) * 1.15))
+
+
 class LLMProvider:
     name = "unknown"
 
@@ -113,7 +130,8 @@ class LLMProvider:
         elif self.name == "groq":
             limit = _env_int("TRIPPINNI_GROQ_TPM_LIMIT", 8000, 1)
             reserve = _env_int("TRIPPINNI_GROQ_COMPLETION_TOKEN_RESERVE", 1200, 0)
-            estimated = max(1, len(prompt) // 3) + min(max_output_tokens, reserve)
+            prompt_tokens = _estimate_prompt_tokens(prompt, getattr(self, "model", ""))
+            estimated = prompt_tokens + min(max_output_tokens, reserve)
             if estimated > limit:
                 raise ProviderError(
                     f"Estimated Groq request budget ({estimated} tokens) exceeds configured "
