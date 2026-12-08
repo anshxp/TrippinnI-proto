@@ -31,6 +31,16 @@ class BooleanProfilingRegressionTests(unittest.TestCase):
         self.assertEqual(result["count"], 3)
         self.assertEqual(result["unique"], 2)
 
+    def test_column_profiler_treats_boolean_columns_as_categorical(self):
+        from profiling.column_profiler import ColumnProfiler
+
+        profiler = ColumnProfiler()
+        result = profiler.profile_chunks([
+            pd.DataFrame({"flag": [True, False, True], dtype=bool})
+        ])
+        self.assertEqual(result["flag"]["semantic_type"], "boolean")
+        self.assertEqual(result["flag"]["statistics"]["unique"], 2)
+
     def test_iqr_action_rejects_boolean_columns(self):
         frame = pd.DataFrame({"flag": [True, False, True]})
         with self.assertRaisesRegex(ValueError, "non-boolean numeric"):
