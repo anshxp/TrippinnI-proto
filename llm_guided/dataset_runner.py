@@ -10,7 +10,7 @@ import config
 from llm_guided.pipeline import LLMGuidedPipeline
 from preprocessing.csv_runtime import run_csv_chunks
 
-PREFIX_ROWS = 20_000
+PREFIX_ROWS = config.PROFILE_MAX_ROWS
 DEFAULT_MAX_FILES = 5
 
 
@@ -72,7 +72,7 @@ def _profile_prefix(table: str, frame: pd.DataFrame, stage: str) -> dict[str, An
         "report_version": "sequential-profile-1.0",
         "stage": stage,
         "dataset": {"table_name": table, "source_rows_inspected": count,
-                    "sampling": "first_20000_source_rows_or_all_if_shorter"},
+                    "sampling": f"first_{PREFIX_ROWS}_source_rows_or_all_if_shorter"},
         "columns": columns,
     }
 
@@ -84,10 +84,53 @@ def _write_json(path: Path, payload: dict) -> None:
     temporary.replace(path)
 
 
-def _select_next_file(llm, schema_map: dict, remaining: list[str], completed: list[dict]) -> dict:
+def _compact_initial_profile(report: dict[str, Any]) -> dict[str, Any]:
+    """Keep only aggregate profile metadata; never forward sampled/raw values."""
+    dataset = report.get("dataset", {}) if isinstance(report, dict) else {}
+    summary = report.get("summary", {}) if isinstance(report, dict) else {}
+    columns = report.get("columns", {}) if isinstance(report, dict) else {}
+    safe_dataset_fields = (
+        "table_name", "rows", "columns", "memory_usage_mb", "duplicate_rows",
+        "duplicate_percentage", "missing_cells", "missing_percentage",
+        "complete_rows", "complete_row_percentage", "numeric_columns",
+        "categorical_columns", "datetime_columns", "boolean_columns",
+    )
+    safe_column_fields = (
+        "pandas_dtype", "semantic_type", "validation_type", "unique_values",
+        "cardinality_ratio", "null_count", "null_percentage", "all_null",
+    )
+    compact_columns = {
+        str(name): {
+            key: value for key, value in details.items()
+            if key in safe_column_fields
+        }
+        for name, details in columns.items()
+        if isinstance(details, dict)
+    }
+    return {
+        "dataset": {key: dataset[key] for key in safe_dataset_fields if key in dataset},
+        "summary": {
+            key: value for key, value in summary.items()
+            if key in {
+                "column_count", "missing_columns", "all_null_columns",
+                "high_cardinality_columns", "candidate_primary_key_count",
+                "candidate_foreign_key_count",
+            }
+        },
+        "columns": compact_columns,
+    }
+
+
+def _select_next_file(
+    llm,
+    schema_map: dict,
+    remaining: list[str],
+    completed: list[dict],
+    initial_profiles: dict[str, dict] | None = None,
+) -> dict:
     prompt = (
         "You sequence EHR table preprocessing. Select exactly one table from REMAINING_TABLES. "
-        "Use GLOBAL_SCHEMA_MAP to choose a sensible order. Consider completed table post-profiles. "
+        "Use GLOBAL_SCHEMA_MAP and INITIAL_PROFILE_SUMMARIES to choose a sensible order. Consider completed table post-profiles. "
         "Do not select a name outside REMAINING_TABLES. Return JSON only with keys task, selected_file, rationale. "
         'task must be "file_selection"; selected_file must be one remaining name or "STOP".\n'
         "GLOBAL_SCHEMA_MAP=" + json.dumps(schema_map, ensure_ascii=False, separators=(",", ":")) +
@@ -118,6 +161,14 @@ def run_dataset_llm_guidance(
     schema_path = output / "global_schema_map.json"
     _write_json(schema_path, schema_map)
 
+    initial_profiles = {
+        table: _compact_initial_profile(profile_reports[table])
+        for table in sorted(files)
+        if profile_reports and isinstance(profile_reports.get(table), dict)
+    }
+    initial_profiles_path = reports_dir_path = output / "profiling" / "initial_profile_summaries.json"
+    _write_json(initial_profiles_path, initial_profiles)
+
     # Hosted LLM chooses table order. The local registered-action planner
     # executes each file's profile -> action -> re-profile loop.
     llm = pipeline or LLMGuidedPipeline()
@@ -131,7 +182,7 @@ def run_dataset_llm_guidance(
     processing_dir.mkdir(parents=True, exist_ok=True)
 
     for position in range(1, min(max_files, len(remaining)) + 1):
-        decision = _select_next_file(llm, schema_map, remaining, completed)
+        decision = _select_next_file(llm, schema_map, remaining, completed, initial_profiles)
         table = decision["selected_file"]
         if table == "STOP":
             break
@@ -155,7 +206,7 @@ def run_dataset_llm_guidance(
                 model=config.PREPROCESSING_MODEL,
                 max_iterations=config.PREPROCESSING_MAX_ITERATIONS,
                 allow_imputation=config.PREPROCESSING_ALLOW_IMPUTATION,
-                max_rows=config.PREPROCESSING_MAX_ROWS,
+                max_rows=PREFIX_ROWS,
                 context_metadata={"target_table": table, "global_schema_map": schema_map},
             )
             processed_path = Path(summary["output_file"])
@@ -190,14 +241,17 @@ def run_dataset_llm_guidance(
         "max_files": max_files,
         "files_selected": len(results) + len(errors),
         "schema_map": str(schema_path),
+        "initial_profile_summaries": str(initial_profiles_path),
+        "preprocessing_row_limit": PREFIX_ROWS,
         "files": results,
         "errors": errors,
         "selection_order": [item["table"] for item in completed],
         "selection_history": completed,
         "remaining_files": remaining,
-        "note": "Hosted LLM selects one table at a time. Local registered-action planner profiles each chunk, "
-                "chooses a permitted action, executes it, and re-profiles after every committed action. "
-                "Source files are never overwritten.",
+        "note": "Hosted LLM selects one table at a time using the global schema map, compact initial aggregate profiles, "
+                "and completed post-profiles. Local registered-action planner profiles each chunk, executes at "
+                "most one permitted action per iteration, and re-profiles after every committed action. "
+                "Preprocessing is limited to the same first-row prefix as profiling. Source files are never overwritten.",
     }
     report_path = output / "guidance" / "sequential_run_report.json"
     _write_json(report_path, report)
