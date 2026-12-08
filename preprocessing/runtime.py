@@ -58,6 +58,26 @@ def run_dataframe(df: pd.DataFrame, *, file_name: str, output_dir: str | Path, m
         if not isinstance(decision.get("parameters",{}),dict):
             reports.append({"iteration": iteration, "action": name, "status": "invalid_parameters", "error": "LLM parameters must be an object.", "before_profile": profile})
             break
+        spec = spec_map[name]
+        if spec.requires_approval:
+            rationale = str(decision.get("rationale", ""))
+            reports.append({
+                "iteration": iteration,
+                "action": name,
+                "module": spec.module,
+                "status": "approval_required",
+                "rationale": rationale,
+                "error": "Action was not executed because explicit human approval is required.",
+                "before_profile": profile,
+                "requires_approval": True,
+            })
+            history.append({
+                "iteration": iteration,
+                "action": name,
+                "status": "approval_required",
+                "rationale": rationale,
+            })
+            break
         if any(x["action"]==name and x["status"]=="committed" for x in history):
             history.append({"iteration":iteration,"action":name,"status":"repeated_action_blocked"}); break
         started=time.time(); action_id=uuid.uuid4().hex; before=profile
