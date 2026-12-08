@@ -40,7 +40,7 @@ def run_csv_chunks(
     *,
     output_dir: str | Path,
     chunksize: int = 50_000,
-    model: str | None = None,
+    provider=None,
     max_iterations: int = 5,
     allow_imputation: bool = False,
     max_rows: int | None = 5_000,
@@ -68,7 +68,9 @@ def run_csv_chunks(
     if temp_path.exists():
         temp_path.unlink()
 
-    # Reuse one router across chunks so Gemini/Groq pacing and failover state\n    # are shared for the complete table run.\n    provider = provider or ProviderRouter()\n    chunk_reports: list[dict[str, Any]] = []
+    # Reuse one router across chunks so Gemini/Groq pacing and failover state
+    # are shared for the complete table run.
+    provider = provider or ProviderRouter()\n    chunk_reports: list[dict[str, Any]] = []
     chunk_paths: list[Path] = []
     output_columns: list[str] = []
     total_rows = 0
@@ -139,7 +141,8 @@ def run_csv_chunks(
         "chunks_processed": len(chunk_reports),
         "rows_processed": total_rows,
         "output_columns": output_columns,
-        "configured_providers": [getattr(p, "name", "unknown") for p in getattr(provider, "providers", [])],\n        "last_provider": getattr(provider, "last_provider", None),
+        "configured_providers": [getattr(p, "name", "unknown") for p in getattr(provider, "providers", [])],
+        "last_provider": getattr(provider, "last_provider", None),
         "allow_imputation": allow_imputation,
         "chunk_reports": chunk_reports,
         "note": (
@@ -157,7 +160,6 @@ def main() -> None:
     parser.add_argument("input_csv", help="Path to source CSV (source remains unchanged)")
     parser.add_argument("--output-dir", default="outputs/preprocessing")
     parser.add_argument("--chunksize", type=int, default=50_000)
-    parser.add_argument("--model", default=config.PREPROCESSING_MODEL)
     parser.add_argument("--max-iterations", type=int, default=5)
     parser.add_argument("--max-rows", type=int, default=5_000, help="Maximum prefix rows to process; unbounded scans are disabled")
     parser.add_argument(
