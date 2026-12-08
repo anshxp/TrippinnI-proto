@@ -17,9 +17,11 @@ GEMINI_API_KEY=your-gemini-api-key
 GROQ_API_KEY=your-groq-api-key
 GEMINI_MODEL=gemini-3.5-flash-lite
 GROQ_MODEL=openai/gpt-oss-120b
+TRIPPINNI_LLM_GUIDED_PROVIDER=gemini
+TRIPPINNI_PREPROCESSING_PROVIDER=groq
 ```
 
-When both keys are configured, Gemini is attempted first and Groq is used as failover if Gemini returns an error or unusable JSON. If only one key is configured, that provider is used directly. The router applies provider-specific pacing and retries rate-limit responses. No Ollama server or local model is required.
+When both keys are configured, each stage can independently prefer `gemini`, `groq`, or `auto` using `TRIPPINNI_LLM_GUIDED_PROVIDER` and `TRIPPINNI_PREPROCESSING_PROVIDER`. The preferred provider is attempted first and the other provider is used as failover if it returns an error or unusable JSON. Defaults are Gemini-first for both stages. If only one key is configured, that provider is used directly. The router applies provider-specific pacing and retries rate-limit responses. No Ollama server or local model is required.
 
 Check connectivity independently:
 
