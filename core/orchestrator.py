@@ -255,10 +255,9 @@ class Orchestrator:
         
         self._build_context_layer()
 
-        # LLM-guided analysis starts only after the dataset-wide schema inventory
-        # can be built. The global map is written first and contains only file
-        # names and column names; each file then gets a separate 20k-prefix
-        # profile report and four bounded prompt calls. Raw rows are never sent.
+        # Sequential LLM-guided workflow: build the global schema map once,
+        # let the hosted LLM select one table, preprocess it, re-profile the
+        # result, then use that evidence for the next table selection.
         if config.LLM_GUIDED_ENABLED:
             try:
                 from llm_guided.dataset_runner import run_dataset_llm_guidance
@@ -269,40 +268,29 @@ class Orchestrator:
                     if catalog is not None else {}
                 )
                 if not source_files:
-                    print("LLM-guided analysis skipped: loader exposes no source-file catalog.")
+                    print("LLM-guided preprocessing skipped: loader exposes no source-file catalog.")
                 else:
                     print()
                     print("=" * 78)
-                    print("LLM-GUIDED DATASET ANALYSIS")
+                    print("SEQUENTIAL LLM-GUIDED PREPROCESSING")
                     llm_result = run_dataset_llm_guidance(
                         files=source_files,
                         output_dir=config.OUTPUT_ROOT / "llm_guided",
                         profile_reports=self.profiles,
+                        max_files=config.LLM_GUIDED_MAX_FILES,
                     )
                     print(f"Global schema map: {llm_result['schema_map']}")
-                    print(f"Files analyzed successfully: {llm_result['files_analyzed']}")
+                    print(f"Files selected: {llm_result['files_selected']} / {llm_result['max_files']}")
+                    print(f"Selection order: {', '.join(llm_result['selection_order']) or 'none'}")
                     for file_name, paths in llm_result["files"].items():
-                        print(f"  {file_name}: profile={paths['profile_report']}")
-                        print(f"    guidance={paths['guidance_report']}")
+                        print(f"  {file_name}: {paths['status']}")
+                        print(f"    processed={paths['processed_file']}")
+                        print(f"    post-profile={paths['after_profile']}")
                     for file_name, error in llm_result.get("errors", {}).items():
-                        print(f"  {file_name}: LLM analysis failed: {error}")
+                        print(f"  {file_name}: preprocessing failed: {error}")
+                    print(f"Sequential run report: {llm_result['run_report']}")
             except Exception as exc:
-                print(f"LLM-guided analysis FAILED: {type(exc).__name__}: {exc}")
-
-        # Preprocess only after all selected table profiles and cross-table metadata
-        # are available. Raw rows are never sent to the planner.
-        if config.PREPROCESSING_ENABLED and hasattr(loader, "get_dataframe_chunks"):
-            selected_tables = self._preprocessing_table_order(tables)
-            if not selected_tables:
-                print(
-                    "Preprocessing enabled, but no valid seed tables were selected. "
-                    "Set TRIPPINNI_PREPROCESSING_TABLES to one or more table names, "
-                    "or use 'all' to select all discovered CSV tables."
-                )
-            for table in selected_tables:
-                self._run_preprocessing_if_enabled(
-                    table, self._get_source_path(loader, table), loader=loader
-                )
+                print(f"Sequential LLM-guided preprocessing FAILED: {type(exc).__name__}: {exc}")
 
         print()
         print("=" * 78)
