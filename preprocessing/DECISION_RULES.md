@@ -99,8 +99,9 @@ encryption appropriate to the dataset. Never commit EHR data or archives to Git.
 
 ## Current implementation boundary
 
-preprocessing/agent.py provides the local Ollama planner and bounded iterative
-control loop. Application-specific profile_fn and action handlers must be
+preprocessing/agent.py provides the hosted Gemini/Groq planner and bounded iterative
+control loop. The provider router attempts Gemini first and falls back to Groq
+when both API keys are configured; Python still executes only registered handlers. Application-specific profile_fn and action handlers must be
 wired to the existing profiler/detectors and versioned data writer. The current
 detection pipeline remains flag-only until those handlers and their tests are
 integrated; this agent module does not silently turn existing detectors into
