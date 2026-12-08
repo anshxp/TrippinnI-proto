@@ -173,6 +173,8 @@ def _select_next_file(
     )
     raw = llm.provider.generate_json_validated(prompt, expected_task="file_selection")
     result = json.loads(raw)
+    result["provider"] = getattr(llm.provider, "last_provider", None)
+    result["model"] = getattr(llm.provider, "last_model", None)
     selected = result.get("selected_file")
     if selected != "STOP" and selected not in remaining:
         raise ValueError(f"LLM selected unknown/already completed table: {selected!r}")
@@ -266,6 +268,8 @@ def run_dataset_llm_guidance(
             result = {
                 "selected_file": table,
                 "selection_rationale": decision.get("rationale", ""),
+                "selection_provider": decision.get("provider"),
+                "selection_model": decision.get("model"),
                 "source_file": str(source),
                 "before_profile": str(before_path),
                 "preprocessing_report": summary["summary_report"],
@@ -276,11 +280,11 @@ def run_dataset_llm_guidance(
                 "status": "processed",
             }
             results[table] = result
-            completed.append({"table": table, "status": "processed", "selection_rationale": decision.get("rationale", ""), "post_profile": after_profile})
+            completed.append({"table": table, "status": "processed", "selection_rationale": decision.get("rationale", ""), "selection_provider": decision.get("provider"), "selection_model": decision.get("model"), "post_profile": after_profile})
         except Exception as exc:
             error = f"{type(exc).__name__}: {exc}"
             errors[table] = error
-            completed.append({"table": table, "status": "failed", "selection_rationale": decision.get("rationale", ""), "error": error,
+            completed.append({"table": table, "status": "failed", "selection_rationale": decision.get("rationale", ""), "selection_provider": decision.get("provider"), "selection_model": decision.get("model"), "error": error,
                               "pre_profile": before_profile})
         remaining.remove(table)
 
