@@ -287,7 +287,7 @@ def run_dataset_llm_guidance(
     report = {
         "workflow_version": "sequential-file-preprocessing-1.0",
         "max_files": max_files,
-        "files_selected": len(results) + len(errors),
+        "files_selected": len(results) + sum(1 for key in errors if not key.startswith("__")),
         "schema_map": str(schema_path),
         "initial_profile_summaries": str(initial_profiles_path),
         "preprocessing_row_limit": PREFIX_ROWS,
