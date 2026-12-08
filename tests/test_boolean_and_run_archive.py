@@ -36,7 +36,7 @@ class BooleanProfilingRegressionTests(unittest.TestCase):
 
         profiler = ColumnProfiler()
         result = profiler.profile_chunks([
-            pd.DataFrame({"flag": [True, False, True], dtype=bool})
+            pd.DataFrame({"flag": pd.Series([True, False, True], dtype=bool)})
         ])
         self.assertEqual(result["flag"]["semantic_type"], "boolean")
         self.assertEqual(result["flag"]["statistics"]["unique"], 2)
