@@ -328,7 +328,7 @@ class Orchestrator:
                 source_path,
                 output_dir=output_dir,
                 chunksize=config.PREPROCESSING_CHUNK_SIZE,
-                provider=ProviderRouter(),
+                provider=ProviderRouter(preferred_provider=config.PREPROCESSING_PROVIDER),
                 max_iterations=config.PREPROCESSING_MAX_ITERATIONS,
                 allow_imputation=config.PREPROCESSING_ALLOW_IMPUTATION,
                 max_rows=max_rows,
