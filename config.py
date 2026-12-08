@@ -20,6 +20,9 @@ DEFAULT_CSV_CHUNK_SIZE = 10000 if IS_HIGH_MEMORY_SYSTEM else 2000
 DEFAULT_MAX_ROWS_FOR_DETECTION = 10000 if IS_HIGH_MEMORY_SYSTEM else 5000
 
 # Hosted LLM provider settings are loaded by llm_guided.providers.
+# Each stage can independently prefer Gemini, Groq, or automatic ordering.
+LLM_GUIDED_PROVIDER = os.getenv("TRIPPINNI_LLM_GUIDED_PROVIDER", "gemini").strip().lower()
+PREPROCESSING_PROVIDER = os.getenv("TRIPPINNI_PREPROCESSING_PROVIDER", "gemini").strip().lower()
 # Configure GEMINI_API_KEY and/or GROQ_API_KEY in the project .env file.
 MAX_NEW_TOKENS = 512
 TEMPERATURE = 0.1
