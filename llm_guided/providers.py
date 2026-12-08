@@ -278,8 +278,11 @@ class ProviderRouter(LLMProvider):
 
     name = "provider-router"
 
-    def __init__(self):
+    def __init__(self, preferred_provider: str | None = None):
         super().__init__()
+        preferred = (preferred_provider or os.getenv("TRIPPINNI_LLM_GUIDED_PROVIDER", "gemini")).strip().lower()
+        if preferred not in {"gemini", "groq", "auto"}:
+            raise ProviderError("Preferred provider must be 'gemini', 'groq', or 'auto'.")
         self.providers: list[LLMProvider] = []
         if os.getenv("GEMINI_API_KEY", "").strip():
             self.providers.append(GeminiProvider())
@@ -289,6 +292,9 @@ class ProviderRouter(LLMProvider):
             raise ProviderError(
                 "No LLM API key found. Set GEMINI_API_KEY and/or GROQ_API_KEY in .env."
             )
+        if preferred != "auto":
+            self.providers.sort(key=lambda provider: provider.name != preferred)
+        self.preferred_provider = preferred
         self.last_provider: str | None = None
         self.last_model: str | None = None
 
