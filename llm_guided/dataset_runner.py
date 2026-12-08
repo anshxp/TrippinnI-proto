@@ -203,8 +203,8 @@ def run_dataset_llm_guidance(
     initial_profiles_path = output / "profiling" / "initial_profile_summaries.json"
     _write_json(initial_profiles_path, initial_profiles)
 
-    # Hosted LLM chooses table order. The local registered-action planner
-    # executes each file's profile -> action -> re-profile loop.
+    # The hosted Gemini/Groq router selects table order and is reused by the
+    # hosted registered-action planner for every chunk.
     llm = pipeline or LLMGuidedPipeline()
     remaining = sorted(files)
     completed = []
@@ -251,7 +251,7 @@ def run_dataset_llm_guidance(
                 source,
                 output_dir=processing_dir / table,
                 chunksize=config.PREPROCESSING_CHUNK_SIZE,
-                model=config.PREPROCESSING_MODEL,
+                provider=llm.provider,
                 max_iterations=config.PREPROCESSING_MAX_ITERATIONS,
                 allow_imputation=config.PREPROCESSING_ALLOW_IMPUTATION,
                 max_rows=PREFIX_ROWS,
@@ -297,8 +297,8 @@ def run_dataset_llm_guidance(
         "selection_history": completed,
         "remaining_files": remaining,
         "note": "Hosted LLM selects one table at a time using the global schema map, compact initial aggregate profiles, "
-                "and completed post-profiles. Local registered-action planner profiles each chunk, executes at "
-                "most one permitted action per iteration, and re-profiles after every committed action. "
+                "and completed post-profiles. Hosted Gemini/Groq planning selects at most one registered action per iteration; "
+                "the local deterministic Python runtime validates, executes, and re-profiles after each committed action. "
                 "Preprocessing is limited to the same first-row prefix as profiling. Source files are never overwritten.",
     }
     report_path = output / "guidance" / "sequential_run_report.json"
