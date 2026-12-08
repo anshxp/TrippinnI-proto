@@ -34,7 +34,7 @@ class PreprocessingApprovalTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as directory:
             with patch("preprocessing.runtime.build_action_registry", return_value=([spec], {"median_imputation": handler})), patch(
-                "preprocessing.runtime.OllamaPlanner", return_value=planner
+                "preprocessing.runtime.HostedLLMPlanner", return_value=planner
             ):
                 from preprocessing.runtime import run_dataframe
 
