@@ -16,16 +16,11 @@ load_dotenv(Path(__file__).resolve().parent / ".env")
 # heuristic; GPU VRAM, quantization, and other running applications also matter.
 SYSTEM_RAM_GB = psutil.virtual_memory().total / (1024 ** 3)
 IS_HIGH_MEMORY_SYSTEM = SYSTEM_RAM_GB >= 24
-DEFAULT_LLM_MODEL = "qwen3:8b" if IS_HIGH_MEMORY_SYSTEM else "qwen3:4b"
-DEFAULT_OLLAMA_NUM_CTX = 4096 if IS_HIGH_MEMORY_SYSTEM else 2048
 DEFAULT_CSV_CHUNK_SIZE = 10000 if IS_HIGH_MEMORY_SYSTEM else 2000
 DEFAULT_MAX_ROWS_FOR_DETECTION = 10000 if IS_HIGH_MEMORY_SYSTEM else 5000
 
-# Local LLM configuration (Ollama).
-# 32 GB machine -> Qwen3 8B; 8 GB machine -> Qwen3 4B.
-# Override with TRIPPINNI_LLM_MODEL if RAM is shared or GPU limits require it.
-LLM_MODEL = os.getenv("TRIPPINNI_LLM_MODEL", DEFAULT_LLM_MODEL)
-OLLAMA_BASE_URL = os.getenv("TRIPPINNI_OLLAMA_URL", "http://localhost:11434")
+# Hosted LLM provider settings are loaded by llm_guided.providers.
+# Configure GEMINI_API_KEY and/or GROQ_API_KEY in the project .env file.
 MAX_NEW_TOKENS = 512
 TEMPERATURE = 0.1
 
@@ -40,15 +35,12 @@ PREPROCESSING_ENABLED = os.getenv("TRIPPINNI_PREPROCESSING_ENABLED", "0").strip(
 PREPROCESSING_CHUNK_SIZE = int(os.getenv("TRIPPINNI_PREPROCESSING_CHUNK_SIZE", "1000"))
 # Independent hard cap: preprocessing must not inherit the much larger profiling prefix.
 PREPROCESSING_MAX_ROWS = int(os.getenv("TRIPPINNI_PREPROCESSING_MAX_ROWS", "5000"))
-PREPROCESSING_MODEL = os.getenv("TRIPPINNI_PREPROCESSING_MODEL", LLM_MODEL)
 PREPROCESSING_MAX_ITERATIONS = int(os.getenv("TRIPPINNI_PREPROCESSING_MAX_ITERATIONS", "3"))
 PREPROCESSING_ALLOW_IMPUTATION = os.getenv("TRIPPINNI_PREPROCESSING_ALLOW_IMPUTATION", "0").strip().lower() in {"1", "true", "yes"}
 # Empty allowlist means the orchestrator will not preprocess any table.
 PREPROCESSING_TABLES = {name.strip() for name in os.getenv("TRIPPINNI_PREPROCESSING_TABLES", "").split(",") if name.strip()}
 PREPROCESSING_INCLUDE_CONNECTED_TABLES = os.getenv("TRIPPINNI_PREPROCESSING_INCLUDE_CONNECTED_TABLES", "1").strip().lower() in {"1", "true", "yes"}
 PREPROCESSING_ROW_COUNT_CHUNK_SIZE = int(os.getenv("TRIPPINNI_PREPROCESSING_ROW_COUNT_CHUNK_SIZE", "100000"))
-# Conservative context sizes: 2048 for 8 GB, 4096 for 32 GB.
-OLLAMA_NUM_CTX = int(os.getenv("TRIPPINNI_OLLAMA_NUM_CTX", str(DEFAULT_OLLAMA_NUM_CTX)))
 
 # Prototype profiling configuration.
 # All profiling stages inspect only the deterministic first 20,000 source rows
