@@ -1,12 +1,15 @@
 import json
+import os
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 import pandas as pd
 
 from preprocessing.agent import ActionSpec, HostedLLMPlanner
 from preprocessing.runtime import run_dataframe
+from llm_guided.providers import ProviderRouter
 
 
 class FakeHostedProvider:
@@ -69,6 +72,22 @@ class HostedPlannerTests(unittest.TestCase):
             output = pd.read_csv(report["output_file"])
             self.assertEqual(len(output), len(frame))
             self.assertEqual(list(output.columns), list(frame.columns))
+
+
+    def test_provider_router_honors_preprocessing_stage_preference(self):
+        class StubProvider:
+            def __init__(self, name):
+                self.name = name
+                self.model = name + "-test-model"
+                self.events = []
+
+        with patch.dict(os.environ, {"GEMINI_API_KEY": "gemini-test", "GROQ_API_KEY": "groq-test"}, clear=True):
+            with patch("llm_guided.providers.GeminiProvider", return_value=StubProvider("gemini")):
+                with patch("llm_guided.providers.GroqProvider", return_value=StubProvider("groq")):
+                    router = ProviderRouter(preferred_provider="groq")
+
+        self.assertEqual([provider.name for provider in router.providers], ["groq", "gemini"])
+        self.assertEqual(router.preferred_provider, "groq")
 
 
 if __name__ == "__main__":
