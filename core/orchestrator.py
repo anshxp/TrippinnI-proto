@@ -15,6 +15,7 @@ import pandas as pd
 import config
 from core.loader import LoaderManager
 from preprocessing.csv_runtime import count_csv_rows, run_csv_chunks
+from llm_guided.providers import ProviderRouter
 from core.memory_utils import downcast_dataframe, release
 from profiling.profiler import DatasetProfilerEngine
 from quality.detector import QualityDetector
@@ -327,7 +328,7 @@ class Orchestrator:
                 source_path,
                 output_dir=output_dir,
                 chunksize=config.PREPROCESSING_CHUNK_SIZE,
-                model=config.PREPROCESSING_MODEL,
+                provider=ProviderRouter(),
                 max_iterations=config.PREPROCESSING_MAX_ITERATIONS,
                 allow_imputation=config.PREPROCESSING_ALLOW_IMPUTATION,
                 max_rows=max_rows,
