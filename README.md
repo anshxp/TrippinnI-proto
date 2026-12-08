@@ -369,3 +369,12 @@ Optional `.env` controls (defaults shown):
 - `TRIPPINNI_LLM_RETRY_MAX_WAIT_SECONDS=120`
 
 Groq token pacing is an estimate, not an exact provider token counter; actual usage and account limits can differ. The provider's 429 response remains authoritative. Hosted analysis sends aggregate profiling/schema metadata, not source rows. Do not include direct identifiers, free-text clinical notes, or patient-level records in prompts.
+
+
+## Sequential LLM-guided preprocessing
+
+The LLM-guided run builds the global file/column schema inventory once, then asks the hosted provider to select exactly one next table. That table is processed before the next selection request is made. The selected table's post-preprocessing profile is included in the next selection context. One run is limited to five selected tables by default; override with `TRIPPINNI_LLM_GUIDED_MAX_FILES`.
+
+For each selected CSV/CSV.GZ table, the local registered-action preprocessing runtime profiles each bounded chunk, asks its local planner to select one permitted action, executes it, and profiles the changed chunk again before deciding on another action. The hosted Gemini/Groq provider is used for table sequencing; the local Ollama planner remains responsible for individual preprocessing actions. The original source file is not overwritten. Before/after profiles and a sequential run report are written under `outputs/llm_guided/`.
+
+This five-table limit applies to the LLM-selected preprocessing workflow. The existing dataset-wide profiling and quality-detection stages still inspect their configured first-20,000-row prefixes for all discovered tables before this workflow starts. The preprocessing runtime remains separately bounded by `TRIPPINNI_PREPROCESSING_MAX_ROWS` (default 5,000 rows per table).
