@@ -93,7 +93,7 @@ def run_dataframe(df: pd.DataFrame, *, file_name: str, output_dir: str | Path, p
     output_path=root/f"{safe_name}_processed.csv"; tmp=output_path.with_suffix(".tmp")
     working.to_csv(tmp,index=False); tmp.replace(output_path)
     report_path=root/f"{safe_name}_preprocessing_report.json"
-    report={"run_id":run_id,"file_name":file_name,"iterations":len(reports),"provider":getattr(planner.provider, "last_provider", None),"configured_providers":[getattr(p, "name", "unknown") for p in getattr(planner.provider, "providers", [])],"planner_failures":sum(1 for item in reports if str(item.get("status","")).startswith("planner") or item.get("status")=="unregistered_action_blocked"),"context_metadata_tables": list((context_metadata or {}).get("tables", {}).keys()),"final_profile":profile,"actions":reports,"output_file":str(output_path),"archive_dir":str(archive)}
+    report={"run_id":run_id,"file_name":file_name,"iterations":len(reports),"provider":getattr(planner.provider, "last_provider", None),"model":getattr(planner.provider, "last_model", None),"configured_providers":[getattr(p, "name", "unknown") for p in getattr(planner.provider, "providers", [])],"planner_failures":sum(1 for item in reports if str(item.get("status","")).startswith("planner") or item.get("status")=="unregistered_action_blocked"),"context_metadata_tables": list((context_metadata or {}).get("tables", {}).keys()),"final_profile":profile,"actions":reports,"output_file":str(output_path),"archive_dir":str(archive)}
     report_path.write_text(json.dumps(report,indent=2,default=str),encoding="utf-8")
     report["report_file"]=str(report_path)
     return report
