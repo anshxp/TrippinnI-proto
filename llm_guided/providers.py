@@ -274,7 +274,7 @@ class GeminiProvider(LLMProvider):
 
 
 class ProviderRouter(LLMProvider):
-    """Gemini-first sequential failover; each provider applies its own pacing/retries."""
+    """Configurable preferred-provider routing with sequential Gemini/Groq failover."""
 
     name = "provider-router"
 
