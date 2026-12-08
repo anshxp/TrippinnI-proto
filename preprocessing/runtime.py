@@ -3,7 +3,6 @@ from __future__ import annotations
 import json, time, uuid
 from pathlib import Path
 import pandas as pd
-import config
 from preprocessing.agent import HostedLLMPlanner
 from preprocessing.registry import build_action_registry, profile_dataframe
 
@@ -28,8 +27,8 @@ def run_dataframe(df: pd.DataFrame, *, file_name: str, output_dir: str | Path, p
         try:
             decision=planner.choose_action(profile,specs,history,context_metadata=context_metadata)
         except Exception as exc:
-            # A local-model timeout or malformed response must not abort the
-            # dataset run. Preserve this chunk unchanged and write a diagnostic.
+            # A hosted-provider failure or malformed response preserves this
+            # chunk unchanged and records the failure.
             reports.append({
                 "iteration": iteration,
                 "action": None,
