@@ -30,10 +30,7 @@ names alone are not treated as proof of a foreign-key relationship.
 
 ## Provider routing
 
-Gemini (`gemini-3.5-flash-lite` by default) is attempted first when `GEMINI_API_KEY` is configured. Groq is the
-fallback when Gemini fails. If Gemini is not configured, Groq is used directly.
-Both providers can serve every one of the four tasks; tasks are not split by
-provider. Configure both keys to enable automatic failover.
+Gemini (`gemini-3.5-flash-lite` by default) and Groq (`openai/gpt-oss-120b` by default) are both supported hosted providers. Configure both keys to enable failover. Table selection uses `TRIPPINNI_LLM_GUIDED_PROVIDER`; preprocessing planning independently uses `TRIPPINNI_PREPROCESSING_PROVIDER`. Each accepts `gemini`, `groq`, or `auto`. The preferred provider is attempted first and the other is used if the request fails or returns unusable JSON. Both providers can serve every task.
 
 PowerShell example (from the repository root):
 
