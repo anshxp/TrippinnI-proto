@@ -14,7 +14,7 @@ def profile_dataframe(df: pd.DataFrame) -> dict[str, Any]:
     for name in df.columns:
         s = df[name]
         item = {"dtype": str(s.dtype), "rows": len(s), "missing_count": int(s.isna().sum()), "missing_fraction": float(s.isna().mean()) if len(s) else 0.0, "distinct_non_null": int(s.nunique(dropna=True))}
-        if pd.api.types.is_numeric_dtype(s) and s.notna().any():
+        if pd.api.types.is_numeric_dtype(s) and not pd.api.types.is_bool_dtype(s) and s.notna().any():
             item["numeric_summary"] = {"min": float(s.min()), "q1": float(s.quantile(.25)), "median": float(s.median()), "q3": float(s.quantile(.75)), "max": float(s.max())}
         columns[str(name)] = item
     return {"row_count": len(df), "column_count": len(df.columns), "columns": columns, "duplicate_row_candidates": int(df.duplicated().sum())}
@@ -41,7 +41,7 @@ def duplicates(df, **kwargs):
 
 def iqr_flags(df, *, parameters, **kwargs):
     c = _column(df, parameters)
-    if not pd.api.types.is_numeric_dtype(df[c]): raise ValueError("IQR flags require a numeric column")
+    if not pd.api.types.is_numeric_dtype(df[c]) or pd.api.types.is_bool_dtype(df[c]): raise ValueError("IQR flags require a non-boolean numeric column")
     s=df[c]; q1=s.quantile(.25); q3=s.quantile(.75); spread=q3-q1
     flags=((s < q1-1.5*spread) | (s > q3+1.5*spread)).fillna(False) if pd.notna(spread) and spread != 0 else pd.Series(False,index=df.index)
     out=df.copy(deep=True); name=f"{c}__iqr_outlier_flag"; out[name]=flags.astype(bool)
@@ -51,6 +51,7 @@ def iqr_flags(df, *, parameters, **kwargs):
 def isolation_forest(df, *, parameters, **kwargs):
     cols=parameters.get("columns")
     if not isinstance(cols,list) or not cols or any(c not in df.columns for c in cols): raise ValueError("parameters.columns must list existing columns")
+    if any(pd.api.types.is_bool_dtype(df[c]) for c in cols): raise ValueError("Isolation Forest columns must not include boolean columns")
     frame=df[cols].apply(pd.to_numeric,errors="coerce"); valid=frame.notna().all(axis=1)
     if int(valid.sum())<20: raise ValueError("Isolation Forest requires at least 20 complete rows")
     contamination=float(parameters.get("contamination",.02))
