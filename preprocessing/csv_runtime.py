@@ -69,7 +69,7 @@ def run_csv_chunks(
     if temp_path.exists():
         temp_path.unlink()
 
-    chunk_reports: list[dict[str, Any]] = []
+    # Reuse one router across chunks so Gemini/Groq pacing and failover state\n    # are shared for the complete table run.\n    provider = provider or ProviderRouter()\n    chunk_reports: list[dict[str, Any]] = []
     chunk_paths: list[Path] = []
     output_columns: list[str] = []
     total_rows = 0
@@ -82,7 +82,7 @@ def run_csv_chunks(
                 chunk,
                 file_name=chunk_name,
                 output_dir=chunk_root / chunk_name,
-                model=model or config.PREPROCESSING_MODEL,
+                provider=provider,
                 max_iterations=max_iterations,
                 allow_imputation=allow_imputation,
                 context_metadata=context_metadata,
@@ -140,7 +140,7 @@ def run_csv_chunks(
         "chunks_processed": len(chunk_reports),
         "rows_processed": total_rows,
         "output_columns": output_columns,
-        "model": model,
+        "configured_providers": [getattr(p, "name", "unknown") for p in getattr(provider, "providers", [])],\n        "last_provider": getattr(provider, "last_provider", None),
         "allow_imputation": allow_imputation,
         "chunk_reports": chunk_reports,
         "note": (
@@ -171,7 +171,7 @@ def main() -> None:
         args.input_csv,
         output_dir=args.output_dir,
         chunksize=args.chunksize,
-        model=args.model,
+        provider=ProviderRouter(),
         max_iterations=args.max_iterations,
         allow_imputation=args.allow_imputation,
         max_rows=args.max_rows,
