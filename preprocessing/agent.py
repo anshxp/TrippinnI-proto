@@ -1,22 +1,16 @@
-"""Guarded iterative preprocessing agent for TrippinnI.
+"""Guarded iterative preprocessing agent using hosted Gemini/Groq planning.
 
-The agent asks a local Ollama model to choose from an explicit action registry.
-It never passes raw dataset rows to the model, and it does not execute arbitrary
-code returned by the model. Registered actions are supplied by the caller.
+Only compact profiles and allow-listed action metadata are sent to the provider;
+raw rows are never included. Python validates and executes registered actions.
 """
 from __future__ import annotations
 
 import json
-import os
 import time
 import uuid
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Callable
-
-import requests
-
-import config
 
 
 @dataclass(frozen=True)
