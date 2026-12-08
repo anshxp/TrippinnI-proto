@@ -134,6 +134,7 @@ def _select_next_file(
         "Do not select a name outside REMAINING_TABLES. Return JSON only with keys task, selected_file, rationale. "
         'task must be "file_selection"; selected_file must be one remaining name or "STOP".\n'
         "GLOBAL_SCHEMA_MAP=" + json.dumps(schema_map, ensure_ascii=False, separators=(",", ":")) +
+        "\nINITIAL_PROFILE_SUMMARIES=" + json.dumps(initial_profiles or {}, ensure_ascii=False, separators=(",", ":")) +
         "\nREMAINING_TABLES=" + json.dumps(remaining, ensure_ascii=False) +
         "\nCOMPLETED_TABLE_SUMMARIES=" + json.dumps(completed, ensure_ascii=False, separators=(",", ":"))
     )
@@ -166,7 +167,7 @@ def run_dataset_llm_guidance(
         for table in sorted(files)
         if profile_reports and isinstance(profile_reports.get(table), dict)
     }
-    initial_profiles_path = reports_dir_path = output / "profiling" / "initial_profile_summaries.json"
+    initial_profiles_path = output / "profiling" / "initial_profile_summaries.json"
     _write_json(initial_profiles_path, initial_profiles)
 
     # Hosted LLM chooses table order. The local registered-action planner
