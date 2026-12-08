@@ -40,7 +40,7 @@ def read_schema_columns(path: str | Path) -> list[str]:
 
 def build_global_schema_map(files: dict[str, str | Path]) -> dict[str, Any]:
     return {"files": [
-        {"table_name": name, "file_name": Path(path).name, "columns": read_schema_columns(path)}
+        {"file_name": Path(path).name, "columns": read_schema_columns(path)}
         for name, path in sorted(files.items())
     ]}
 
