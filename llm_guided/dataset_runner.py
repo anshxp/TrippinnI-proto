@@ -229,11 +229,11 @@ def run_dataset_llm_guidance(
                 "status": "processed",
             }
             results[table] = result
-            completed.append({"table": table, "status": "processed", "post_profile": after_profile})
+            completed.append({"table": table, "status": "processed", "selection_rationale": decision.get("rationale", ""), "post_profile": after_profile})
         except Exception as exc:
             error = f"{type(exc).__name__}: {exc}"
             errors[table] = error
-            completed.append({"table": table, "status": "failed", "error": error,
+            completed.append({"table": table, "status": "failed", "selection_rationale": decision.get("rationale", ""), "error": error,
                               "pre_profile": before_profile})
         remaining.remove(table)
 
