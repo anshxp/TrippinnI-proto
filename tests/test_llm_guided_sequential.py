@@ -88,7 +88,9 @@ class SequentialWorkflowTests(unittest.TestCase):
             self.assertEqual(len(provider.calls), 5)
             first_prompt = provider.calls[0][2]
             self.assertIn("INITIAL_PROFILE_SUMMARIES=", first_prompt)
-            self.assertIn('"semantic_type":"numeric"', first_prompt)
+            self.assertIn('"semantic_type_counts":{"numeric":1}', first_prompt)
+            self.assertNotIn('"null_count"', first_prompt)
+            self.assertNotIn('"unique_values"', first_prompt)
             self.assertNotIn("must_not_be_sent", first_prompt)
             self.assertEqual(result["preprocessing_row_limit"], 20_000)
             self.assertTrue(Path(result["initial_profile_summaries"]).is_file())
@@ -97,6 +99,35 @@ class SequentialWorkflowTests(unittest.TestCase):
             for table in expected:
                 self.assertTrue(Path(result["files"][table]["after_profile"]).is_file())
             self.assertTrue(Path(result["run_report"]).is_file())
+
+
+    def test_selection_failure_writes_failure_report_without_processing(self):
+        class FailingProvider:
+            def generate_json_validated(self, prompt, expected_task):
+                raise RuntimeError("all providers unavailable")
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            source = root / "table_a.csv"
+            pd.DataFrame({"id": [1], "value": [2]}).to_csv(source, index=False)
+            pipeline = type("PipelineStub", (), {"provider": FailingProvider()})()
+
+            result = run_dataset_llm_guidance(
+                {"table_a": source},
+                root / "out",
+                pipeline=pipeline,
+                max_files=1,
+            )
+
+            report_path = Path(result["run_report"])
+            self.assertTrue(report_path.is_file())
+            self.assertIn("__table_selection__", result["errors"])
+            self.assertEqual(result["files_selected"], 0)
+            self.assertEqual(result["selection_order"], ["__table_selection__"])
+            self.assertEqual(result["remaining_files"], ["table_a"])
+            saved = json.loads(report_path.read_text(encoding="utf-8"))
+            self.assertEqual(saved["errors"]["__table_selection__"].split(":", 1)[0], "RuntimeError")
+
 
 
 if __name__ == "__main__":
