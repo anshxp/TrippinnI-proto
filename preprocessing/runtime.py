@@ -30,6 +30,11 @@ def run_dataframe(df: pd.DataFrame, *, file_name: str, output_dir: str | Path, p
     stop_reason = None
     run_status = "completed"
     for iteration in range(1, max_iterations + 1):
+        print(
+            f"[PREPROCESS] file={file_name} | iteration={iteration}/{max_iterations} "
+            f"| rows={len(working):,} | columns={len(working.columns):,} | requesting planner",
+            flush=True,
+        )
         decision = None
         normalized_parameters = None
         validation_feedback = None
@@ -58,6 +63,11 @@ def run_dataframe(df: pd.DataFrame, *, file_name: str, output_dir: str | Path, p
                 break
 
             name = decision.get("action")
+            print(
+                f"[PREPROCESS] file={file_name} | iteration={iteration} "
+                f"| planner proposed action={name!r} | stop={decision.get('stop', False)}",
+                flush=True,
+            )
             if not isinstance(name, str):
                 validation_feedback = "The action field must be a string. Choose one exact registered action name or stop."
                 if plan_attempt == 1:
@@ -190,6 +200,11 @@ def run_dataframe(df: pd.DataFrame, *, file_name: str, output_dir: str | Path, p
         action_id = uuid.uuid4().hex
         before = profile
         try:
+            print(
+                f"[PREPROCESS] file={file_name} | iteration={iteration} "
+                f"| executing action={name!r}",
+                flush=True,
+            )
             result = handlers[name](
                 working,
                 parameters=normalized_parameters,
@@ -242,6 +257,12 @@ def run_dataframe(df: pd.DataFrame, *, file_name: str, output_dir: str | Path, p
                 "summary": record["summary"],
             })
             committed_signatures.add(signature)
+            print(
+                f"[PREPROCESS] file={file_name} | iteration={iteration} "
+                f"| action={name!r} committed | changed_records={record['changed_records']:,} "
+                f"| elapsed={record['elapsed_seconds']:.2f}s",
+                flush=True,
+            )
         except Exception as exc:
             error = f"{type(exc).__name__}: {exc}"
             reports.append({
