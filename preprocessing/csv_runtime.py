@@ -77,11 +77,22 @@ def run_csv_chunks(
     chunk_paths: list[Path] = []
     output_columns: list[str] = []
     total_rows = 0
+    print(
+        f"[PREPROCESS] table={source.name} | row_limit={max_rows:,} "
+        f"| chunk_size={chunksize:,} | provider_order="
+        f"{','.join(getattr(p, 'name', 'unknown') for p in getattr(provider, 'providers', []))}",
+        flush=True,
+    )
     try:
         for chunk_number, chunk in enumerate(
             pd.read_csv(source, chunksize=chunksize, nrows=max_rows, low_memory=False), start=1
         ):
             chunk_name = f"{source.stem}_chunk_{chunk_number:06d}"
+            print(
+                f"[PREPROCESS] table={source.name} | chunk={chunk_number} "
+                f"| rows={len(chunk):,} | starting",
+                flush=True,
+            )
             report = run_dataframe(
                 chunk,
                 file_name=chunk_name,
@@ -104,6 +115,13 @@ def run_csv_chunks(
             total_rows += len(chunk)
             # Keep only compact metadata in RAM. Full action histories and profiles
             # already live in each chunk's JSON report on disk.
+            print(
+                f"[PREPROCESS] table={source.name} | chunk={chunk_number} "
+                f"| status={report.get('status')} "
+                f"| committed_actions={report.get('committed_actions', 0)} "
+                f"| rows_completed={total_rows:,}/{max_rows:,}",
+                flush=True,
+            )
             chunk_reports.append({
                 "chunk": chunk_number,
                 "rows": len(chunk),
