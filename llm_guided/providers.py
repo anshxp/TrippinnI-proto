@@ -118,6 +118,11 @@ class LLMProvider:
             **details,
         })
 
+    def _terminal_log(self, message: str) -> None:
+        """Write concise provider diagnostics without exposing prompts or credentials."""
+        timestamp = datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds")
+        print(f"[LLM {timestamp}] [{self.name.upper()}] {message}", flush=True)
+
     def _throttle(self, prompt: str, max_output_tokens: int) -> None:
         """Conservative in-process pacing for Gemini RPM and Groq TPM limits."""
         now = time.monotonic()
@@ -126,6 +131,10 @@ class LLMProvider:
             wait = interval - (now - self._last_request_at)
             if wait > 0:
                 self._record("throttle_wait", seconds=round(wait, 3), limit="requests_per_minute")
+                self._terminal_log(
+                    f"THROTTLE WAIT: Gemini request pacing; sleeping {wait:.1f}s "
+                    f"(configured minimum interval={interval:.1f}s)."
+                )
                 time.sleep(wait)
         elif self.name == "groq":
             limit = _env_int("TRIPPINNI_GROQ_TPM_LIMIT", 8000, 1)
@@ -144,7 +153,19 @@ class LLMProvider:
                 if used + estimated <= limit or not self._token_reservations:
                     break
                 wait = max(0.01, 60 - (now - self._token_reservations[0][0]))
-                self._record("throttle_wait", seconds=round(wait, 3), limit="estimated_tokens_per_minute")
+                self._record(
+                    "throttle_wait",
+                    seconds=round(wait, 3),
+                    limit="estimated_tokens_per_minute",
+                    estimated_request_tokens=estimated,
+                    estimated_tokens_in_window=used,
+                    configured_tpm_limit=limit,
+                )
+                self._terminal_log(
+                    f"THROTTLE WAIT: estimated request={estimated:,} tokens; "
+                    f"rolling-window reservations={used:,}/{limit:,} tokens; "
+                    f"sleeping {wait:.1f}s until an earlier reservation expires."
+                )
                 time.sleep(wait)
                 now = time.monotonic()
             self._token_reservations.append((time.monotonic(), estimated))
@@ -153,6 +174,12 @@ class LLMProvider:
     def _post(self, url: str, *, headers: dict, payload: dict, prompt: str,
               max_output_tokens: int, provider_label: str) -> requests.Response:
         self._throttle(prompt, max_output_tokens)
+        model = getattr(self, "model", "unknown")
+        self._terminal_log(
+            f"REQUEST START: model={model}; prompt_chars={len(prompt):,}; "
+            f"max_output_tokens={max_output_tokens:,}."
+        )
+        request_started = time.monotonic()
         retries = _env_int("TRIPPINNI_LLM_429_MAX_RETRIES", 5, 0)
         max_wait = _env_int("TRIPPINNI_LLM_RETRY_MAX_WAIT_SECONDS", 120, 1)
         for attempt in range(retries + 1):
@@ -161,10 +188,18 @@ class LLMProvider:
                     url, headers=headers, json=payload, timeout=(15, 180)
                 )
             except requests.RequestException as exc:
+                self._terminal_log(
+                    f"REQUEST ERROR after {time.monotonic() - request_started:.1f}s: "
+                    f"{type(exc).__name__}: {exc}"
+                )
                 raise ProviderError(
                     f"{provider_label} connection error: {type(exc).__name__}: {exc}"
                 ) from exc
             if getattr(response, "status_code", 200) != 429:
+                self._terminal_log(
+                    f"HTTP RESPONSE: status={response.status_code}; "
+                    f"elapsed={time.monotonic() - request_started:.1f}s."
+                )
                 return response
             if attempt >= retries:
                 self._record("rate_limit_exhausted", attempt=attempt + 1)
@@ -182,6 +217,10 @@ class LLMProvider:
                 "rate_limit_retry",
                 attempt=attempt + 1,
                 wait_seconds=round(delay, 3),
+            )
+            self._terminal_log(
+                f"HTTP 429 RATE LIMIT: retry {attempt + 1}/{retries} "
+                f"after {delay:.1f}s (provider Retry-After/reset guidance)."
             )
             time.sleep(delay)
         raise ProviderError(f"{provider_label} retry loop exited unexpectedly")
@@ -349,6 +388,10 @@ class ProviderRouter(LLMProvider):
                 if hasattr(provider, "events"):
                     provider.events.clear()
                 self._record("provider_selected", selected=provider.name, task=expected_task)
+                self._terminal_log(
+                    f"PROVIDER SELECTED: {provider.name}; model={self.last_model or 'unknown'}; "
+                    f"task={expected_task or 'unspecified'}."
+                )
                 return raw
             except Exception as exc:
                 provider_events = getattr(provider, "events", []) or []
@@ -357,6 +400,10 @@ class ProviderRouter(LLMProvider):
                     provider.events.clear()
                 self._record("provider_failed", provider=provider.name, task=expected_task,
                              error=f"{type(exc).__name__}: {exc}")
+                self._terminal_log(
+                    f"PROVIDER FAILED: {provider.name}; {type(exc).__name__}: {exc}. "
+                    "Trying the next configured provider if available."
+                )
                 errors.append(f"{provider.name}: {type(exc).__name__}: {exc}")
         raise ProviderError(
             "All configured LLM providers failed"
