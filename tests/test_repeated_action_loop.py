@@ -110,6 +110,48 @@ class RepeatedActionLoopTests(unittest.TestCase):
         self.assertEqual(statuses.count("repeated_action_blocked"), 1)
         self.assertEqual(report["status"], "completed")
 
+    def test_isolation_forest_repeats_keep_separate_flag_columns(self):
+        frame = pd.DataFrame({
+            "feature_a": [float(i) for i in range(25)],
+            "feature_b": [float((i * 7) % 23) for i in range(25)],
+        })
+        provider = QueueProvider([
+            decision("isolation_forest_flags", {"columns": ["feature_a"]}),
+            decision("isolation_forest_flags", {"columns": ["feature_b"]}),
+            decision("stop", stop=True),
+        ])
+        with tempfile.TemporaryDirectory() as temp:
+            report = run_dataframe(
+                frame,
+                file_name="synthetic.csv",
+                output_dir=Path(temp),
+                provider=provider,
+                max_iterations=3,
+            )
+            output = pd.read_csv(report["output_file"])
+        flag_columns = [column for column in output.columns if column.startswith("__isolation_forest_anomaly_flag_")]
+        self.assertEqual(len(flag_columns), 2)
+        self.assertEqual(report["committed_actions"], 2)
+
+    def test_planner_failure_is_audited_and_marks_chunk_failed(self):
+        class BrokenProvider:
+            def generate_json(self, prompt, max_output_tokens=2048):
+                raise ConnectionError("synthetic provider outage")
+
+        with tempfile.TemporaryDirectory() as temp:
+            report = run_dataframe(
+                self.frame,
+                file_name="synthetic.csv",
+                output_dir=Path(temp),
+                provider=BrokenProvider(),
+                max_iterations=2,
+            )
+            with open(report["action_log"], encoding="utf-8") as stream:
+                events = [json.loads(line) for line in stream if line.strip()]
+        self.assertEqual(report["status"], "failed")
+        self.assertEqual(events[0]["status"], "planner_failed")
+        self.assertIn("traceback", events[0])
+
     def test_registry_exposes_parameter_schemas_and_validates_numeric_columns(self):
         specs, _ = build_action_registry()
         spec = next(item for item in specs if item.name == "flag_iqr_outliers")
