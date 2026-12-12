@@ -296,6 +296,7 @@ def run_dataset_llm_guidance(
             del after_frame
             after_path = reports_dir / f"{table}_after_profile_20k.json"
             _write_json(after_path, after_profile)
+            table_status = summary.get("status", "unknown")
             result = {
                 "selected_file": table,
                 "selection_rationale": decision.get("rationale", ""),
@@ -308,10 +309,25 @@ def run_dataset_llm_guidance(
                 "after_profile": str(after_path),
                 "rows_processed": summary["rows_processed"],
                 "chunks_processed": summary["chunks_processed"],
-                "status": "processed",
+                "failed_chunks": summary.get("failed_chunks", 0),
+                "chunk_schema_variation": summary.get("chunk_schema_variation", False),
+                "status": table_status,
             }
             results[table] = result
-            completed.append({"table": table, "status": "processed", "selection_rationale": decision.get("rationale", ""), "selection_provider": decision.get("provider"), "selection_model": decision.get("model"), "post_profile": after_profile})
+            completed_item = {
+                "table": table,
+                "status": table_status,
+                "selection_rationale": decision.get("rationale", ""),
+                "selection_provider": decision.get("provider"),
+                "selection_model": decision.get("model"),
+                "post_profile": after_profile,
+            }
+            if table_status != "completed":
+                completed_item["error"] = (
+                    f"Chunk processing status: {table_status}; "
+                    f"failed_chunks={summary.get('failed_chunks', 0)}"
+                )
+            completed.append(completed_item)
         except Exception as exc:
             error = f"{type(exc).__name__}: {exc}"
             errors[table] = error
