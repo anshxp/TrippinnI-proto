@@ -60,10 +60,17 @@ def run_dataframe(df: pd.DataFrame, *, file_name: str, output_dir: str | Path, p
             name = decision.get("action")
             if not isinstance(name, str):
                 validation_feedback = "The action field must be a string. Choose one exact registered action name or stop."
+                if plan_attempt == 1:
+                    reports.append({"iteration": iteration, "action": None, "status": "invalid_decision", "error": validation_feedback, "before_profile": profile, "planner_attempts": 2})
+                    history.append({"iteration": iteration, "action": None, "status": "invalid_decision", "error": validation_feedback})
+                    run_status = "partial" if any(x.get("status") == "committed" for x in reports) else "failed"
+                    stop_reason = "invalid_decision"
                 continue
             if decision.get("stop") is True or name == "stop":
                 stopped_by_planner = True
                 stop_reason = "planner_stop"
+                reports.append({"iteration": iteration, "action": "stop", "status": "planner_stopped", "rationale": str(decision.get("rationale", "")), "before_profile": profile})
+                history.append({"iteration": iteration, "action": "stop", "status": "planner_stopped", "rationale": str(decision.get("rationale", ""))})
                 break
             if name not in spec_map:
                 reports.append({
@@ -247,7 +254,7 @@ def run_dataframe(df: pd.DataFrame, *, file_name: str, output_dir: str | Path, p
     provider_instances = getattr(planner.provider, "providers", [])
     if not isinstance(provider_instances, (list, tuple)):
         provider_instances = []
-    report={"run_id":run_id,"file_name":file_name,"iterations":len(reports),"status":run_status,"stop_reason":stop_reason,"provider":getattr(planner.provider, "last_provider", None),"model":getattr(planner.provider, "last_model", None),"configured_providers":[getattr(p, "name", "unknown") for p in provider_instances],"preferred_provider":getattr(planner.provider, "preferred_provider", None),"planner_failures":sum(1 for item in reports if str(item.get("status","")).startswith("planner") or item.get("status")=="unregistered_action_blocked"),"context_metadata_tables": list((context_metadata or {}).get("tables", {}).keys()),"final_profile":profile,"actions":reports,"committed_actions":sum(1 for item in reports if item.get("status")=="committed"),"action_log":str(action_log_path),"output_file":str(output_path),"archive_dir":str(archive)}
+    report={"run_id":run_id,"file_name":file_name,"iterations":len(reports),"status":run_status,"stop_reason":stop_reason,"provider":getattr(planner.provider, "last_provider", None),"model":getattr(planner.provider, "last_model", None),"configured_providers":[getattr(p, "name", "unknown") for p in provider_instances],"preferred_provider":getattr(planner.provider, "preferred_provider", None),"planner_failures":sum(1 for item in reports if str(item.get("status","")).startswith("planner") or item.get("status") in {"unregistered_action_blocked", "invalid_parameters", "invalid_decision"}),"context_metadata_tables": list((context_metadata or {}).get("tables", {}).keys()),"final_profile":profile,"actions":reports,"committed_actions":sum(1 for item in reports if item.get("status")=="committed"),"action_log":str(action_log_path),"output_file":str(output_path),"archive_dir":str(archive)}
     report_path.write_text(json.dumps(report,indent=2,default=str),encoding="utf-8")
     report["report_file"]=str(report_path)
     return report
