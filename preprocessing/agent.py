@@ -69,7 +69,7 @@ class HostedLLMPlanner:
             "Use each action parameter_schema and the supplied available_columns exactly. "
             "For multi-column actions, apply the action to every suitable requested column. "
             "Do not repeat a previously committed action with identical parameters. "
-            "The action field must exactly match one name in available_actions, 
+            "The action field must exactly match one name in available_actions, "
             "or be stop. Never invent action names or parameters. Preserve "
             "clinical meaning, patient/encounter links, repeated measurements, "
             "and temporal order. Do not recommend deletion, imputation, capping, "
