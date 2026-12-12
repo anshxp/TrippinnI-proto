@@ -39,27 +39,131 @@ def duplicates(df, **kwargs):
     return _result(df.copy(deep=True), f"Flag-only exact duplicate scan: {count} rows in duplicate groups; no rows removed.", count, details={"rows_in_duplicate_groups":count})
 
 
+def _numeric_columns(df: pd.DataFrame) -> list[str]:
+    return [
+        str(column) for column in df.columns
+        if pd.api.types.is_numeric_dtype(df[column])
+        and not pd.api.types.is_bool_dtype(df[column])
+    ]
+
+
+def validate_action_parameters(df: pd.DataFrame, action_name: str, parameters: dict[str, Any]) -> dict[str, Any]:
+    """Validate and normalize planner parameters before a handler can execute."""
+    if not isinstance(parameters, dict):
+        raise ValueError("Action parameters must be a JSON object.")
+    allowed = {
+        "report_missingness": set(),
+        "report_exact_duplicates": set(),
+        "flag_iqr_outliers": {"column", "columns"},
+        "isolation_forest_flags": {"columns", "contamination"},
+        "median_imputation": {"column"},
+    }
+    if action_name not in allowed:
+        raise ValueError(f"Unknown action: {action_name!r}")
+    unknown = set(parameters) - allowed[action_name]
+    if unknown:
+        raise ValueError(f"Unexpected parameter(s) for {action_name}: {sorted(unknown)}")
+
+    normalized = dict(parameters)
+    if action_name in {"report_missingness", "report_exact_duplicates"}:
+        if normalized:
+            raise ValueError(f"{action_name} does not accept parameters.")
+        return {}
+
+    if action_name == "flag_iqr_outliers":
+        if "column" in normalized and "columns" in normalized:
+            raise ValueError("Provide either column or columns, not both.")
+        columns = normalized.get("columns")
+        if columns is None:
+            columns = [normalized.get("column")]
+        if not isinstance(columns, list) or not columns or any(not isinstance(c, str) for c in columns):
+            raise ValueError("flag_iqr_outliers requires column or a non-empty columns list.")
+        if len(columns) != len(set(columns)):
+            raise ValueError("flag_iqr_outliers columns must be unique.")
+        missing = [c for c in columns if c not in df.columns]
+        if missing:
+            raise ValueError(f"Unknown column(s) for flag_iqr_outliers: {missing}. Available columns: {list(df.columns)}")
+        invalid = [c for c in columns if c not in _numeric_columns(df)]
+        if invalid:
+            raise ValueError(f"IQR flags require non-boolean numeric columns; invalid: {invalid}")
+        return {"columns": columns}
+
+    if action_name == "isolation_forest_flags":
+        columns = normalized.get("columns")
+        if not isinstance(columns, list) or not columns or any(not isinstance(c, str) for c in columns):
+            raise ValueError("isolation_forest_flags requires a non-empty columns list.")
+        if len(columns) != len(set(columns)):
+            raise ValueError("isolation_forest_flags columns must be unique.")
+        missing = [c for c in columns if c not in df.columns]
+        if missing:
+            raise ValueError(f"Unknown column(s) for isolation_forest_flags: {missing}. Available columns: {list(df.columns)}")
+        invalid = [c for c in columns if c not in _numeric_columns(df)]
+        if invalid:
+            raise ValueError(f"Isolation Forest requires non-boolean numeric columns; invalid: {invalid}")
+        contamination = float(normalized.get("contamination", 0.02))
+        if not 0.001 <= contamination <= 0.1:
+            raise ValueError("contamination must be between 0.001 and 0.1")
+        return {"columns": columns, "contamination": contamination}
+
+    if action_name == "median_imputation":
+        column = _column(df, normalized)
+        if column not in _numeric_columns(df):
+            raise ValueError("Median imputation requires a non-boolean numeric column.")
+        return {"column": column}
+    return normalized
+
+
 def iqr_flags(df, *, parameters, **kwargs):
-    c = _column(df, parameters)
-    if not pd.api.types.is_numeric_dtype(df[c]) or pd.api.types.is_bool_dtype(df[c]): raise ValueError("IQR flags require a non-boolean numeric column")
-    s=df[c]; q1=s.quantile(.25); q3=s.quantile(.75); spread=q3-q1
-    flags=((s < q1-1.5*spread) | (s > q3+1.5*spread)).fillna(False) if pd.notna(spread) and spread != 0 else pd.Series(False,index=df.index)
-    out=df.copy(deep=True); name=f"{c}__iqr_outlier_flag"; out[name]=flags.astype(bool)
-    return _result(out, f"Added {name}; no clinical values changed.", int(flags.sum()), details={"column":c,"flag_column":name,"flagged_rows":int(flags.sum())})
+    normalized = validate_action_parameters(df, "flag_iqr_outliers", parameters)
+    out = df.copy(deep=True)
+    summaries = {}
+    total_flagged = 0
+    for column in normalized["columns"]:
+        series = out[column]
+        q1 = series.quantile(0.25)
+        q3 = series.quantile(0.75)
+        spread = q3 - q1
+        flags = (
+            ((series < q1 - 1.5 * spread) | (series > q3 + 1.5 * spread)).fillna(False)
+            if pd.notna(spread) and spread != 0
+            else pd.Series(False, index=df.index)
+        )
+        flag_column = f"{column}__iqr_outlier_flag"
+        out[flag_column] = flags.astype(bool)
+        count = int(flags.sum())
+        total_flagged += count
+        summaries[column] = {"flag_column": flag_column, "flagged_rows": count}
+    return _result(
+        out,
+        f"Added IQR outlier flags for {len(summaries)} column(s); no clinical values changed.",
+        total_flagged,
+        details={"columns": summaries},
+    )
 
 
 def isolation_forest(df, *, parameters, **kwargs):
-    cols=parameters.get("columns")
-    if not isinstance(cols,list) or not cols or any(c not in df.columns for c in cols): raise ValueError("parameters.columns must list existing columns")
-    if any(pd.api.types.is_bool_dtype(df[c]) for c in cols): raise ValueError("Isolation Forest columns must not include boolean columns")
-    frame=df[cols].apply(pd.to_numeric,errors="coerce"); valid=frame.notna().all(axis=1)
-    if int(valid.sum())<20: raise ValueError("Isolation Forest requires at least 20 complete rows")
-    contamination=float(parameters.get("contamination",.02))
-    if not .001 <= contamination <= .1: raise ValueError("contamination must be between .001 and .1")
-    model=IsolationForest(n_estimators=100,contamination=contamination,random_state=42,n_jobs=1)
-    flags=pd.Series(False,index=df.index); flags.loc[valid]=model.fit_predict(frame.loc[valid]) == -1
-    out=df.copy(deep=True); out["__isolation_forest_anomaly_flag"]=flags.astype(bool)
-    return _result(out,"Added anomaly flags only; no records or values removed.",int(flags.sum()),details={"columns":cols,"flagged_rows":int(flags.sum())})
+    normalized = validate_action_parameters(df, "isolation_forest_flags", parameters)
+    cols = normalized["columns"]
+    frame = df[cols].apply(pd.to_numeric, errors="coerce")
+    valid = frame.notna().all(axis=1)
+    if int(valid.sum()) < 20:
+        raise ValueError("Isolation Forest requires at least 20 complete rows")
+    model = IsolationForest(
+        n_estimators=100,
+        contamination=normalized["contamination"],
+        random_state=42,
+        n_jobs=1,
+    )
+    flags = pd.Series(False, index=df.index)
+    flags.loc[valid] = model.fit_predict(frame.loc[valid]) == -1
+    out = df.copy(deep=True)
+    out["__isolation_forest_anomaly_flag"] = flags.astype(bool)
+    return _result(
+        out,
+        "Added anomaly flags only; no records or values removed.",
+        int(flags.sum()),
+        details={"columns": cols, "flagged_rows": int(flags.sum())},
+    )
 
 
 def median_imputation(df, *, parameters, archive_dir, run_id, action_id, **kwargs):
@@ -80,10 +184,10 @@ def median_imputation(df, *, parameters, archive_dir, run_id, action_id, **kwarg
 
 def build_action_registry():
     specs=[
-      ActionSpec("report_missingness","rule","Summarize missingness; no mutation."),
-      ActionSpec("report_exact_duplicates","rule","Report exact duplicate groups; never delete rows."),
-      ActionSpec("flag_iqr_outliers","rule","Add IQR outlier flags for one numeric column."),
-      ActionSpec("isolation_forest_flags","ml","Add Isolation Forest anomaly flags."),
-      ActionSpec("median_imputation","ml","Median-impute a numeric column after approval; archive original missing cells.",risk="review",requires_approval=True),
+      ActionSpec("report_missingness","rule","Summarize missingness; no mutation.",parameter_schema={"type":"object","properties":{},"additionalProperties":False}),
+      ActionSpec("report_exact_duplicates","rule","Report exact duplicate groups; never delete rows.",parameter_schema={"type":"object","properties":{},"additionalProperties":False}),
+      ActionSpec("flag_iqr_outliers","rule","Add IQR outlier flags to one or more numeric columns.",parameter_schema={"type":"object","properties":{"column":{"type":"string","description":"One existing numeric column"},"columns":{"type":"array","items":{"type":"string"},"description":"One or more existing numeric columns"}},"oneOf":[{"required":["column"]},{"required":["columns"]}],"additionalProperties":False}),
+      ActionSpec("isolation_forest_flags","ml","Add Isolation Forest anomaly flags for numeric columns.",parameter_schema={"type":"object","required":["columns"],"properties":{"columns":{"type":"array","items":{"type":"string"},"minItems":1},"contamination":{"type":"number","minimum":0.001,"maximum":0.1}},"additionalProperties":False}),
+      ActionSpec("median_imputation","ml","Median-impute a numeric column after approval; archive original missing cells.",risk="review",requires_approval=True,parameter_schema={"type":"object","required":["column"],"properties":{"column":{"type":"string"}},"additionalProperties":False}),
     ]
     return specs,{"report_missingness":missingness,"report_exact_duplicates":duplicates,"flag_iqr_outliers":iqr_flags,"isolation_forest_flags":isolation_forest,"median_imputation":median_imputation}
