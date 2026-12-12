@@ -49,6 +49,7 @@ def run_dataframe(df: pd.DataFrame, *, file_name: str, output_dir: str | Path, p
                     "action": None,
                     "status": "planner_failed",
                     "error": f"{type(exc).__name__}: {exc}",
+                    "traceback": traceback.format_exc(),
                     "before_profile": profile,
                 })
                 history.append({"iteration": iteration, "action": None, "status": "planner_failed"})
@@ -79,8 +80,12 @@ def run_dataframe(df: pd.DataFrame, *, file_name: str, output_dir: str | Path, p
                 break
             parameters = decision.get("parameters", {})
             if not isinstance(parameters, dict):
-                validation_feedback = "parameters must be a JSON object."
-                continue
+                validation_feedback = "parameters must be a JSON object. Return a JSON object matching the selected action parameter_schema."
+                if plan_attempt == 1:
+                    reports.append({"iteration": iteration, "action": name, "status": "invalid_parameters", "error": validation_feedback, "before_profile": profile, "planner_attempts": 2})
+                    history.append({"iteration": iteration, "action": name, "status": "invalid_parameters", "error": validation_feedback})
+                    run_status = "partial" if any(x.get("status") == "committed" for x in reports) else "failed"
+                    stop_reason = "invalid_parameters"
             try:
                 normalized_parameters = validate_action_parameters(working, name, parameters)
                 break
@@ -214,8 +219,6 @@ def run_dataframe(df: pd.DataFrame, *, file_name: str, output_dir: str | Path, p
                 "summary": record["summary"],
             })
             committed_signatures.add(signature)
-            with (archive / f"{run_id}_action_log.jsonl").open("a", encoding="utf-8") as stream:
-                stream.write(json.dumps(record, default=str) + "\\n")
         except Exception as exc:
             error = f"{type(exc).__name__}: {exc}"
             reports.append({
@@ -224,6 +227,7 @@ def run_dataframe(df: pd.DataFrame, *, file_name: str, output_dir: str | Path, p
                 "parameters": normalized_parameters,
                 "status": "failed",
                 "error": error,
+                "traceback": traceback.format_exc(),
                 "before_profile": before,
             })
             history.append({"iteration": iteration, "action": name, "status": "failed", "error": error})
@@ -235,11 +239,15 @@ def run_dataframe(df: pd.DataFrame, *, file_name: str, output_dir: str | Path, p
         stop_reason = "max_iterations_reached"
     output_path=root/f"{safe_name}_processed.csv"; tmp=output_path.with_suffix(".tmp")
     working.to_csv(tmp,index=False); tmp.replace(output_path)
+    action_log_path = archive / f"{run_id}_action_log.jsonl"
+    with action_log_path.open("w", encoding="utf-8") as stream:
+        for item in reports:
+            stream.write(json.dumps({"run_id": run_id, **item}, default=str) + "\\n")
     report_path=root/f"{safe_name}_preprocessing_report.json"
     provider_instances = getattr(planner.provider, "providers", [])
     if not isinstance(provider_instances, (list, tuple)):
         provider_instances = []
-    report={"run_id":run_id,"file_name":file_name,"iterations":len(reports),"status":run_status,"stop_reason":stop_reason,"provider":getattr(planner.provider, "last_provider", None),"model":getattr(planner.provider, "last_model", None),"configured_providers":[getattr(p, "name", "unknown") for p in provider_instances],"preferred_provider":getattr(planner.provider, "preferred_provider", None),"planner_failures":sum(1 for item in reports if str(item.get("status","")).startswith("planner") or item.get("status")=="unregistered_action_blocked"),"context_metadata_tables": list((context_metadata or {}).get("tables", {}).keys()),"final_profile":profile,"actions":reports,"committed_actions":sum(1 for item in reports if item.get("status")=="committed"),"output_file":str(output_path),"archive_dir":str(archive)}
+    report={"run_id":run_id,"file_name":file_name,"iterations":len(reports),"status":run_status,"stop_reason":stop_reason,"provider":getattr(planner.provider, "last_provider", None),"model":getattr(planner.provider, "last_model", None),"configured_providers":[getattr(p, "name", "unknown") for p in provider_instances],"preferred_provider":getattr(planner.provider, "preferred_provider", None),"planner_failures":sum(1 for item in reports if str(item.get("status","")).startswith("planner") or item.get("status")=="unregistered_action_blocked"),"context_metadata_tables": list((context_metadata or {}).get("tables", {}).keys()),"final_profile":profile,"actions":reports,"committed_actions":sum(1 for item in reports if item.get("status")=="committed"),"action_log":str(action_log_path),"output_file":str(output_path),"archive_dir":str(archive)}
     report_path.write_text(json.dumps(report,indent=2,default=str),encoding="utf-8")
     report["report_file"]=str(report_path)
     return report
