@@ -1,6 +1,6 @@
 """"Allow-listed, conservative dataframe actions for the prototype."""
 from __future__ import annotations
-import json, uuid
+import json, uuid, hashlib
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -103,6 +103,10 @@ def validate_action_parameters(df: pd.DataFrame, action_name: str, parameters: d
         contamination = float(normalized.get("contamination", 0.02))
         if not 0.001 <= contamination <= 0.1:
             raise ValueError("contamination must be between 0.001 and 0.1")
+        numeric_frame = df[columns].apply(pd.to_numeric, errors="coerce")
+        complete_rows = int(numeric_frame.notna().all(axis=1).sum())
+        if complete_rows < 20:
+            raise ValueError(f"Isolation Forest requires at least 20 complete rows; found {complete_rows}.")
         return {"columns": sorted(columns), "contamination": contamination}
 
     if action_name == "median_imputation":
@@ -157,12 +161,15 @@ def isolation_forest(df, *, parameters, **kwargs):
     flags = pd.Series(False, index=df.index)
     flags.loc[valid] = model.fit_predict(frame.loc[valid]) == -1
     out = df.copy(deep=True)
-    out["__isolation_forest_anomaly_flag"] = flags.astype(bool)
+    signature = json.dumps(normalized, sort_keys=True, separators=(",", ":"))
+    suffix = hashlib.sha256(signature.encode("utf-8")).hexdigest()[:8]
+    flag_column = f"__isolation_forest_anomaly_flag_{suffix}"
+    out[flag_column] = flags.astype(bool)
     return _result(
         out,
-        "Added anomaly flags only; no records or values removed.",
+        f"Added {flag_column}; no records or clinical values removed.",
         int(flags.sum()),
-        details={"columns": cols, "flagged_rows": int(flags.sum())},
+        details={"columns": cols, "flag_column": flag_column, "flagged_rows": int(flags.sum())},
     )
 
 
