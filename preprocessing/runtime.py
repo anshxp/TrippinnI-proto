@@ -258,7 +258,7 @@ def run_dataframe(df: pd.DataFrame, *, file_name: str, output_dir: str | Path, p
             stop_reason = "action_exception"
             break
 
-    if run_status == "completed" and not stopped_by_planner and stop_reason is None and len(reports) >= max_iterations:
+    if run_status == "completed" and not stopped_by_planner and stop_reason is None and iteration == max_iterations:
         stop_reason = "max_iterations_reached"
     output_path=root/f"{safe_name}_processed.csv"; tmp=output_path.with_suffix(".tmp")
     working.to_csv(tmp,index=False); tmp.replace(output_path)
@@ -270,7 +270,7 @@ def run_dataframe(df: pd.DataFrame, *, file_name: str, output_dir: str | Path, p
     provider_instances = getattr(planner.provider, "providers", [])
     if not isinstance(provider_instances, (list, tuple)):
         provider_instances = []
-    report={"run_id":run_id,"file_name":file_name,"iterations":len(reports),"status":run_status,"stop_reason":stop_reason,"provider":getattr(planner.provider, "last_provider", None),"model":getattr(planner.provider, "last_model", None),"configured_providers":[getattr(p, "name", "unknown") for p in provider_instances],"preferred_provider":getattr(planner.provider, "preferred_provider", None),"planner_failures":sum(1 for item in reports if str(item.get("status","")).startswith("planner") or item.get("status") in {"unregistered_action_blocked", "invalid_parameters", "invalid_decision"}),"validation_rejections":sum(1 for item in reports if item.get("status")=="validation_rejected"),"context_metadata_tables": list((context_metadata or {}).get("tables", {}).keys()),"final_profile":profile,"actions":reports,"committed_actions":sum(1 for item in reports if item.get("status")=="committed"),"action_log":str(action_log_path),"output_file":str(output_path),"archive_dir":str(archive)}
+    report={"run_id":run_id,"file_name":file_name,"iterations":len({item.get("iteration") for item in reports}),"action_events":len(reports),"status":run_status,"stop_reason":stop_reason,"provider":getattr(planner.provider, "last_provider", None),"model":getattr(planner.provider, "last_model", None),"configured_providers":[getattr(p, "name", "unknown") for p in provider_instances],"preferred_provider":getattr(planner.provider, "preferred_provider", None),"planner_failures":sum(1 for item in reports if str(item.get("status","")).startswith("planner") or item.get("status") in {"unregistered_action_blocked", "invalid_parameters", "invalid_decision"}),"validation_rejections":sum(1 for item in reports if item.get("status")=="validation_rejected"),"context_metadata_tables": list((context_metadata or {}).get("tables", {}).keys()),"final_profile":profile,"actions":reports,"committed_actions":sum(1 for item in reports if item.get("status")=="committed"),"action_log":str(action_log_path),"output_file":str(output_path),"archive_dir":str(archive)}
     report_path.write_text(json.dumps(report,indent=2,default=str),encoding="utf-8")
     report["report_file"]=str(report_path)
     return report
