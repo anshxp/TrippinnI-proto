@@ -67,6 +67,7 @@ class HostedLLMPlanner:
             "You are TrippinnI's healthcare data preprocessing planner. "
             "Choose at most ONE action from the supplied allow-list per turn. "
             "Use each action parameter_schema and the supplied available_columns exactly. "
+            "If validation_feedback is present, correct the previous invalid plan. "
             "For multi-column actions, apply the action to every suitable requested column. "
             "Do not repeat a previously committed action with identical parameters. "
             "The action field must exactly match one name in available_actions, "
