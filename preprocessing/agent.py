@@ -66,7 +66,10 @@ class HostedLLMPlanner:
         system_prompt = (
             "You are TrippinnI's healthcare data preprocessing planner. "
             "Choose at most ONE action from the supplied allow-list per turn. "
-            "The action field must exactly match one name in available_actions, "
+            "Use each action parameter_schema and the supplied available_columns exactly. "
+            "For multi-column actions, apply the action to every suitable requested column. "
+            "Do not repeat a previously committed action with identical parameters. "
+            "The action field must exactly match one name in available_actions, 
             "or be stop. Never invent action names or parameters. Preserve "
             "clinical meaning, patient/encounter links, repeated measurements, "
             "and temporal order. Do not recommend deletion, imputation, capping, "
@@ -84,9 +87,7 @@ class HostedLLMPlanner:
             "available_columns": list((profile.get("columns") or {}).keys()),
             "numeric_columns": [
                 name for name, details in (profile.get("columns") or {}).items()
-                if isinstance(details, dict)
-                and str(details.get("dtype", "")).lower() not in {"bool", "boolean"}
-                and any(token in str(details.get("dtype", "")).lower() for token in ("int", "float", "double", "decimal"))
+                if isinstance(details, dict) and "numeric_summary" in details
             ],
             "validation_feedback": validation_feedback,
             "required_output_schema": {
