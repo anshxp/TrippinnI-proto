@@ -129,6 +129,7 @@ def run_dataframe(df: pd.DataFrame, *, file_name: str, output_dir: str | Path, p
                 "requires_approval": True,
             })
             history.append({"iteration": iteration, "action": name, "status": "approval_required"})
+            run_status = "partial"
             stop_reason = "approval_required"
             break
 
@@ -144,7 +145,7 @@ def run_dataframe(df: pd.DataFrame, *, file_name: str, output_dir: str | Path, p
                 "action": name,
                 "parameters": normalized_parameters,
                 "status": "repeated_action_blocked",
-                "error": "The exact action and parameter combination was already committed; a different column set or parameterization may still be selected.",
+                "error": "The exact action and parameter combination was already committed; the planner may select a different column set or action on the next iteration.",
                 "before_profile": profile,
             })
             history.append({
@@ -153,8 +154,9 @@ def run_dataframe(df: pd.DataFrame, *, file_name: str, output_dir: str | Path, p
                 "parameters": normalized_parameters,
                 "status": "repeated_action_blocked",
             })
-            stop_reason = "repeated_action"
-            break
+            # Do not execute the duplicate. Continue the bounded outer loop so
+            # the planner can choose another parameterization or stop.
+            continue
 
         started = time.time()
         action_id = uuid.uuid4().hex
