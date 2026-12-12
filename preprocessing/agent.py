@@ -22,6 +22,7 @@ class ActionSpec:
     description: str
     risk: str = "low"  # low, review, or high
     requires_approval: bool = False
+    parameter_schema: dict[str, Any] | None = None
 
 
 @dataclass
@@ -59,6 +60,7 @@ class HostedLLMPlanner:
         actions: list[ActionSpec],
         history: list[dict[str, Any]],
         context_metadata: dict[str, Any] | None = None,
+        validation_feedback: str | None = None,
     ) -> dict[str, Any]:
         action_catalog = [asdict(item) for item in actions]
         system_prompt = (
@@ -79,6 +81,14 @@ class HostedLLMPlanner:
             "recent_action_history": history[-8:],
             "cross_table_context_metadata": context_metadata or {},
             "allowed_action_names": [item.name for item in actions],
+            "available_columns": list((profile.get("columns") or {}).keys()),
+            "numeric_columns": [
+                name for name, details in (profile.get("columns") or {}).items()
+                if isinstance(details, dict)
+                and str(details.get("dtype", "")).lower() not in {"bool", "boolean"}
+                and any(token in str(details.get("dtype", "")).lower() for token in ("int", "float", "double", "decimal"))
+            ],
+            "validation_feedback": validation_feedback,
             "required_output_schema": {
                 "action": "one exact allowed_action_names value or stop",
                 "parameters": {},
