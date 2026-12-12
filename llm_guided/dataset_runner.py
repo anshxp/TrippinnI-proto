@@ -323,10 +323,12 @@ def run_dataset_llm_guidance(
                 "post_profile": after_profile,
             }
             if table_status != "completed":
-                completed_item["error"] = (
+                table_error = (
                     f"Chunk processing status: {table_status}; "
                     f"failed_chunks={summary.get('failed_chunks', 0)}"
                 )
+                completed_item["error"] = table_error
+                errors[table] = table_error
             completed.append(completed_item)
         except Exception as exc:
             error = f"{type(exc).__name__}: {exc}"
@@ -343,7 +345,7 @@ def run_dataset_llm_guidance(
         "run_id": run_id,
         "run_directory": str(run_root),
         "max_files": max_files,
-        "files_selected": len(results) + sum(1 for key in errors if not key.startswith("__")),
+        "files_selected": sum(1 for item in completed if item.get("table") != "__table_selection__"),
         "schema_map": str(schema_path),
         "initial_profile_summaries": str(initial_profiles_path),
         "preprocessing_row_limit": PREFIX_ROWS,
