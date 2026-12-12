@@ -86,7 +86,7 @@ def validate_action_parameters(df: pd.DataFrame, action_name: str, parameters: d
         invalid = [c for c in columns if c not in _numeric_columns(df)]
         if invalid:
             raise ValueError(f"IQR flags require non-boolean numeric columns; invalid: {invalid}")
-        return {"columns": columns}
+        return {"columns": sorted(columns)}
 
     if action_name == "isolation_forest_flags":
         columns = normalized.get("columns")
@@ -103,7 +103,7 @@ def validate_action_parameters(df: pd.DataFrame, action_name: str, parameters: d
         contamination = float(normalized.get("contamination", 0.02))
         if not 0.001 <= contamination <= 0.1:
             raise ValueError("contamination must be between 0.001 and 0.1")
-        return {"columns": columns, "contamination": contamination}
+        return {"columns": sorted(columns), "contamination": contamination}
 
     if action_name == "median_imputation":
         column = _column(df, normalized)
