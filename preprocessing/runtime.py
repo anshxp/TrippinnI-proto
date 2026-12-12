@@ -242,7 +242,7 @@ def run_dataframe(df: pd.DataFrame, *, file_name: str, output_dir: str | Path, p
     action_log_path = archive / f"{run_id}_action_log.jsonl"
     with action_log_path.open("w", encoding="utf-8") as stream:
         for item in reports:
-            stream.write(json.dumps({"run_id": run_id, **item}, default=str) + "\\n")
+            stream.write(json.dumps({"run_id": run_id, **item}, default=str) + "\n")
     report_path=root/f"{safe_name}_preprocessing_report.json"
     provider_instances = getattr(planner.provider, "providers", [])
     if not isinstance(provider_instances, (list, tuple)):
