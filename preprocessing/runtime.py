@@ -1,6 +1,6 @@
 """"Opt-in bounded runner for one DataFrame or chunk."""
 from __future__ import annotations
-import json, time, uuid
+import json, time, uuid, traceback
 from pathlib import Path
 import pandas as pd
 import config
