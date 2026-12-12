@@ -197,7 +197,7 @@ class LLMProvider:
                 ) from exc
             if getattr(response, "status_code", 200) != 429:
                 self._terminal_log(
-                    f"HTTP RESPONSE: status={response.status_code}; "
+                    f"HTTP RESPONSE: status={getattr(response, 'status_code', 'unknown')}; "
                     f"elapsed={time.monotonic() - request_started:.1f}s."
                 )
                 return response
