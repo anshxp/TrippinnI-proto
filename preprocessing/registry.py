@@ -47,7 +47,7 @@ def _numeric_columns(df: pd.DataFrame) -> list[str]:
     ]
 
 
-def validate_action_parameters(df: pd.DataFrame, action_name: str, parameters: dict[str, Any]) -> dict[str, Any]:
+def validate_action_parameters(df: pd.DataFrame, action_name: str, parameters: dict[str, Any], *, allow_small_sample: bool = False) -> dict[str, Any]:
     """Validate and normalize planner parameters before a handler can execute."""
     if not isinstance(parameters, dict):
         raise ValueError("Action parameters must be a JSON object.")
@@ -105,7 +105,7 @@ def validate_action_parameters(df: pd.DataFrame, action_name: str, parameters: d
             raise ValueError("contamination must be between 0.001 and 0.1")
         numeric_frame = df[columns].apply(pd.to_numeric, errors="coerce")
         complete_rows = int(numeric_frame.notna().all(axis=1).sum())
-        if complete_rows < 20:
+        if complete_rows < 20 and not allow_small_sample:
             raise ValueError(f"Isolation Forest requires at least 20 complete rows; found {complete_rows}.")
         return {"columns": sorted(columns), "contamination": contamination}
 
@@ -153,7 +153,10 @@ def iqr_flags(df, *, parameters, **kwargs):
 
 
 def isolation_forest(df, *, parameters, **kwargs):
-    normalized = validate_action_parameters(df, "isolation_forest_flags", parameters)
+    normalized = validate_action_parameters(
+        df, "isolation_forest_flags", parameters,
+        allow_small_sample=kwargs.get("calibration_model") is not None,
+    )
     cols = normalized["columns"]
     frame = df[cols].apply(pd.to_numeric, errors="coerce")
     valid = frame.notna().all(axis=1)
