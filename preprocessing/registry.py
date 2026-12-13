@@ -124,12 +124,19 @@ def iqr_flags(df, *, parameters, **kwargs):
     total_flagged = 0
     for column in normalized["columns"]:
         series = out[column]
-        q1 = series.quantile(0.25)
-        q3 = series.quantile(0.75)
-        spread = q3 - q1
+        calibration = (kwargs.get("calibration") or {}).get(column)
+        if calibration is not None:
+            lower = calibration.get("lower")
+            upper = calibration.get("upper")
+        else:
+            q1 = series.quantile(0.25)
+            q3 = series.quantile(0.75)
+            spread = q3 - q1
+            lower = q1 - 1.5 * spread if pd.notna(spread) and spread != 0 else None
+            upper = q3 + 1.5 * spread if pd.notna(spread) and spread != 0 else None
         flags = (
-            ((series < q1 - 1.5 * spread) | (series > q3 + 1.5 * spread)).fillna(False)
-            if pd.notna(spread) and spread != 0
+            ((series < lower) | (series > upper)).fillna(False)
+            if lower is not None and upper is not None
             else pd.Series(False, index=df.index)
         )
         flag_column = f"{column}__iqr_outlier_flag"
