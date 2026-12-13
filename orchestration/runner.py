@@ -175,10 +175,10 @@ def run_langgraph_dataset_workflow(
             try:
                 plan = generate_table_plan(
                     action_provider,
-                profile_dataframe(frame),
-                specs,
-                max_actions=max(1, int(config.PREPROCESSING_MAX_ITERATIONS)),
-                validation_feedback=feedback,
+                    profile_dataframe(frame),
+                    specs,
+                    max_actions=max(1, int(config.PREPROCESSING_MAX_ITERATIONS)),
+                    validation_feedback=feedback,
                     context_metadata={
                         "target_table": table,
                         "global_schema_map": state.get("global_schema_map", {}),
