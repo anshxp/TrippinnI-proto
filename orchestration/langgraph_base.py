@@ -98,5 +98,6 @@ def open_sqlite_checkpointer(path: str | Path) -> Iterator[Any]:
         raise RuntimeError("Install langgraph-checkpoint-sqlite to use SQLite checkpoints.") from exc
     target = Path(path)
     target.parent.mkdir(parents=True, exist_ok=True)
+    os.environ.setdefault("LANGGRAPH_STRICT_MSGPACK", "true")
     with SqliteSaver.from_conn_string(str(target)) as saver:
         yield saver
