@@ -232,6 +232,16 @@ def run_langgraph_dataset_workflow(
                     model_path = audit_dir / f"{table}_isolation_forest_model_{model_suffix}.joblib"
                     joblib.dump(model, model_path)
                     action["calibration"] = {"model_path": str(model_path), "fit_rows": int(valid_rows.sum())}
+                if action["action"] == "median_imputation":
+                    column = action["parameters"]["column"]
+                    non_missing = pd.to_numeric(frame[column], errors="coerce").dropna()
+                    if non_missing.empty:
+                        result["valid"] = False
+                        result["errors"].append({"action": "median_imputation", "error": "Cannot calibrate an all-missing column."})
+                        result["actions"] = []
+                        result["approval_required"] = False
+                        break
+                    action["calibration"] = {"fill_value": float(non_missing.median())}
                 if action["action"] == "flag_iqr_outliers":
                     bounds = {}
                     for column in action["parameters"]["columns"]:
