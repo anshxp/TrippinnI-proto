@@ -23,4 +23,4 @@ jobs:
           python -m pip install "numpy>=1.26,<2.4" "pandas>=2.2,<3" "scikit-learn>=1.5" psutil python-dotenv joblib "langgraph>=1,<2" "langgraph-checkpoint-sqlite>=3,<4"
       - name: Test LangGraph foundation and deterministic plan execution
         run: |
-          python -m unittest tests.test_langgraph_foundation tests.test_langgraph_plan_execution -v
+          python -m unittest discover -s tests -p 'test_langgraph_*.py' -v
