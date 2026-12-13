@@ -77,6 +77,51 @@ class TablePlanTests(unittest.TestCase):
         self.assertIn("value__iqr_outlier_flag", processed.columns)
         self.assertEqual(len(processed), len(frame))
 
+
+    def test_iqr_uses_table_calibration_across_small_chunks(self):
+        frame = pd.DataFrame({"value": [100.0]})
+        plan = {"actions": [{
+            "action": "flag_iqr_outliers",
+            "parameters": {"columns": ["value"]},
+            "rationale": "Apply table-level IQR bounds.",
+            "calibration": {"value": {"lower": 0.0, "upper": 10.0}},
+        }]}
+
+        with tempfile.TemporaryDirectory() as temp:
+            processed, report = execute_plan_on_dataframe(
+                frame, plan, archive_dir=temp, run_id="calibrated-iqr", chunk_number=1
+            )
+
+        self.assertEqual(report["status"], "completed")
+        self.assertTrue(bool(processed.loc[0, "value__iqr_outlier_flag"]))
+
+    def test_fitted_isolation_forest_predicts_small_final_chunk(self):
+        import joblib
+        from sklearn.ensemble import IsolationForest
+
+        training = pd.DataFrame({"value": [float(x) for x in range(30)]})
+        model = IsolationForest(n_estimators=20, contamination=0.05, random_state=42, n_jobs=1)
+        model.fit(training[["value"]])
+        frame = pd.DataFrame({"value": [1.0, 2.0, 100.0]})
+        plan = {"actions": [{
+            "action": "isolation_forest_flags",
+            "parameters": {"columns": ["value"], "contamination": 0.05},
+            "rationale": "Use the model fitted once on the table profile.",
+            "calibration": {"model_path": "", "fit_rows": 30},
+        }]}
+
+        with tempfile.TemporaryDirectory() as temp:
+            model_path = Path(temp) / "table_model.joblib"
+            joblib.dump(model, model_path)
+            plan["actions"][0]["calibration"]["model_path"] = str(model_path)
+            processed, report = execute_plan_on_dataframe(
+                frame, plan, archive_dir=temp, run_id="calibrated-if", chunk_number=1
+            )
+
+        self.assertEqual(report["status"], "completed")
+        self.assertEqual(len(processed), 3)
+        self.assertTrue(any(column.startswith("__isolation_forest_anomaly_flag_") for column in processed.columns))
+
     def test_chunk_failure_does_not_corrupt_union_output_schema(self):
         frame = pd.DataFrame({"value": [float(x) for x in range(20)] + [100.0, 101.0, 102.0]})
         plan = {"actions": [{
