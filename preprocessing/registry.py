@@ -159,14 +159,17 @@ def isolation_forest(df, *, parameters, **kwargs):
     valid = frame.notna().all(axis=1)
     if int(valid.sum()) < 20:
         raise ValueError("Isolation Forest requires at least 20 complete rows")
-    model = IsolationForest(
-        n_estimators=100,
-        contamination=normalized["contamination"],
-        random_state=42,
-        n_jobs=1,
-    )
+    model = kwargs.get("calibration_model")
+    if model is None:
+        model = IsolationForest(
+            n_estimators=100,
+            contamination=normalized["contamination"],
+            random_state=42,
+            n_jobs=1,
+        )
+        model.fit(frame.loc[valid])
     flags = pd.Series(False, index=df.index)
-    flags.loc[valid] = model.fit_predict(frame.loc[valid]) == -1
+    flags.loc[valid] = model.predict(frame.loc[valid]) == -1
     out = df.copy(deep=True)
     signature = json.dumps(normalized, sort_keys=True, separators=(",", ":"))
     suffix = hashlib.sha256(signature.encode("utf-8")).hexdigest()[:8]
