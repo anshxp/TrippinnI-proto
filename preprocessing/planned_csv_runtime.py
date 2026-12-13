@@ -85,7 +85,7 @@ def run_csv_with_plan(
                             {"run_id": run_id, "table": source.name, "chunk": chunk_number, **event},
                             ensure_ascii=False,
                             default=str,
-                        ) + "\\n"
+                        ) + "\n"
                     )
             chunks.append({
                 "chunk": chunk_number,
