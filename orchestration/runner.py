@@ -100,13 +100,19 @@ def run_langgraph_dataset_workflow(
     def select_table(state):
         if len(state.get("selected_tables", [])) >= max_files or not state.get("remaining_tables"):
             return {"current_table": "STOP", "stop_reason": "table_limit_or_no_remaining_tables"}
-        decision = _select_next_file(
-            selector,
-            state.get("global_schema_map", {}),
-            list(state.get("remaining_tables", [])),
-            [_compact_completed_profile(item) for item in state.get("completed_tables", [])],
-            state.get("initial_profile_summaries", {}),
-        )
+        try:
+            decision = _select_next_file(
+                selector,
+                state.get("global_schema_map", {}),
+                list(state.get("remaining_tables", [])),
+                [_compact_completed_profile(item) for item in state.get("completed_tables", [])],
+                state.get("initial_profile_summaries", {}),
+            )
+        except Exception as exc:
+            errors = list(state.get("errors", []))
+            errors.append(f"__table_selection__: {type(exc).__name__}: {exc}")
+            print(f"[LANGGRAPH] table selection failed: {type(exc).__name__}: {exc}", flush=True)
+            return {"current_table": "STOP", "stop_reason": "table_selection_failed", "errors": errors}
         table = decision["selected_file"]
         if table == "STOP":
             return {"current_table": "STOP", "stop_reason": "llm_selected_stop"}
@@ -155,17 +161,25 @@ def run_langgraph_dataset_workflow(
         previous_validation = state.get("plan_validation") or {}
         if previous_validation.get("errors"):
             feedback = json.dumps(previous_validation["errors"], ensure_ascii=False, default=str)
-        plan = generate_table_plan(
-            action_provider,
-            profile_dataframe(frame),
-            specs,
-            max_actions=max(1, int(config.PREPROCESSING_MAX_ITERATIONS)),
-            validation_feedback=feedback,
-            context_metadata={
-                "target_table": table,
-                "global_schema_map": state.get("global_schema_map", {}),
-            },
-        )
+        try:
+            plan = generate_table_plan(
+                action_provider,
+                profile_dataframe(frame),
+                specs,
+                max_actions=max(1, int(config.PREPROCESSING_MAX_ITERATIONS)),
+                validation_feedback=feedback,
+                context_metadata={
+                    "target_table": table,
+                    "global_schema_map": state.get("global_schema_map", {}),
+                },
+            )
+        except Exception as exc:
+            plan = {
+                "actions": [],
+                "rationale": "Planner unavailable; no transformations were applied.",
+                "stop": True,
+                "planner_error": f"{type(exc).__name__}: {exc}",
+            }
         del frame
         plan.update({
             "table": table,
@@ -180,11 +194,20 @@ def run_langgraph_dataset_workflow(
 
     def validate_plan(state):
         frame = read_prefix(state["current_source_path"], config.PROFILE_MAX_ROWS)
-        result = validate_table_plan(
-            frame,
-            state.get("preprocessing_plan") or {},
-            allow_imputation=config.PREPROCESSING_ALLOW_IMPUTATION,
-        )
+        plan = state.get("preprocessing_plan") or {}
+        if plan.get("planner_error"):
+            result = {
+                "valid": False,
+                "actions": [],
+                "errors": [{"error": plan["planner_error"]}],
+                "approval_required": False,
+            }
+        else:
+            result = validate_table_plan(
+                frame,
+                plan,
+                allow_imputation=config.PREPROCESSING_ALLOW_IMPUTATION,
+            )
         del frame
         if result["valid"]:
             plan = dict(state.get("preprocessing_plan") or {})
@@ -207,17 +230,26 @@ def run_langgraph_dataset_workflow(
 
     def execute_table(state):
         table = state["current_table"]
-        result = run_csv_with_plan(
-            state["current_source_path"],
-            plan=state.get("preprocessing_plan") or {"actions": []},
-            output_dir=processing_dir / table,
-            chunksize=config.PREPROCESSING_CHUNK_SIZE,
-            max_rows=config.PROFILE_MAX_ROWS,
-            archive_dir=processing_dir / table / "archive",
-            run_id=run_id + "_" + table,
-            approved=state.get("approval_status") == "approved",
-        )
-        print(f"[LANGGRAPH] {table}: deterministic chunk execution {result['status']}; LLM calls in chunk loop=0", flush=True)
+        try:
+            result = run_csv_with_plan(
+                state["current_source_path"],
+                plan=state.get("preprocessing_plan") or {"actions": []},
+                output_dir=processing_dir / table,
+                chunksize=config.PREPROCESSING_CHUNK_SIZE,
+                max_rows=config.PROFILE_MAX_ROWS,
+                archive_dir=processing_dir / table / "archive",
+                run_id=run_id + "_" + table,
+                approved=state.get("approval_status") == "approved",
+            )
+        except Exception as exc:
+            result = {
+                "status": "failed",
+                "error": f"{type(exc).__name__}: {exc}",
+                "rows_processed": 0,
+                "chunks_processed": 0,
+                "failed_chunks": 0,
+            }
+        print(f"[LANGGRAPH] {table}: deterministic chunk execution {result.get('status')}; LLM calls in chunk loop=0", flush=True)
         return {"execution_result": result}
 
     def profile_after(state):
@@ -331,6 +363,8 @@ def run_langgraph_dataset_workflow(
     }
     with open_sqlite_checkpointer(checkpoint_path) as checkpointer:
         graph = build_workflow_graph(handlers, checkpointer=checkpointer)
+        graph_visualization = run_root / "workflow_graph.mmd"
+        graph_visualization.write_text(graph.get_graph().draw_mermaid(), encoding="utf-8")
         final_state = graph.invoke(
             initial_state,
             {"configurable": {"thread_id": run_id}},
@@ -365,6 +399,7 @@ def run_langgraph_dataset_workflow(
         "remaining_files": final_state.get("remaining_tables", []),
         "checkpoint_db": str(checkpoint_path),
         "graph_nodes": list(handlers),
+        "graph_visualization": str(graph_visualization),
         "note": (
             "LangGraph orchestrates dataset/table decisions, validation routing, execution, evaluation and checkpoints. "
             "One hosted LLM plan is generated per table (bounded correction retry only); the same validated plan is "
