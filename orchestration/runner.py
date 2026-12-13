@@ -98,6 +98,8 @@ def run_langgraph_dataset_workflow(
         }
 
     def select_table(state):
+        if len(state.get("selected_tables", [])) >= max_files or not state.get("remaining_tables"):
+            return {"current_table": "STOP", "stop_reason": "table_limit_or_no_remaining_tables"}
         decision = _select_next_file(
             selector,
             state.get("global_schema_map", {}),
@@ -285,9 +287,7 @@ def run_langgraph_dataset_workflow(
         item["audit_path"] = str(table_audit)
         completed = list(state.get("completed_tables", []))
         completed.append({
-            "table": table,
-            "status": status,
-            "selection_rationale": item["selection_rationale"],
+            **item,
             "post_profile": state.get("post_profile", {}),
             "error": execution.get("error"),
         })
