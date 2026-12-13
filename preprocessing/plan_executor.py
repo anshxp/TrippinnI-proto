@@ -78,6 +78,7 @@ def execute_plan_on_dataframe(
     archive_dir: str | Path,
     run_id: str,
     chunk_number: int,
+    approved: bool = False,
 ) -> tuple[pd.DataFrame, dict[str, Any]]:
     """Execute all validated actions transactionally for one chunk.
 
@@ -91,7 +92,7 @@ def execute_plan_on_dataframe(
             "status": "failed", "error": "Plan no longer validates against this chunk.",
             "validation_errors": validation["errors"], "actions": [],
         }
-    if validation["approval_required"]:
+    if validation["approval_required"] and not approved:
         return frame.copy(deep=True), {
             "status": "approval_required", "error": "Plan contains an action requiring approval.", "actions": [],
         }
