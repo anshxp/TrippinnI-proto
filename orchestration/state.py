@@ -20,6 +20,15 @@ class WorkflowState(TypedDict, total=False):
     current_table: str
     current_source_path: str
     current_table_profile: dict[str, Any]
+    before_profile: dict[str, Any]
+    before_profile_path: str
+    post_profile_path: str
+    plan_path: str
+    selection_provider: str
+    selection_model: str
+    schema_map_path: str
+    initial_profile_path: str
+    last_table_audit: str
     selection_rationale: str
     preprocessing_plan: dict[str, Any]
     plan_validation: dict[str, Any]
