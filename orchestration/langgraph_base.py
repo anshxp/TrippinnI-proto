@@ -85,7 +85,7 @@ def build_workflow_graph(
     builder.add_conditional_edges("evaluate_table", _route_after_evaluation, {
         "plan_table": "plan_table", "write_audit": "write_audit"
     })
-    builder.add_edge("write_audit", "select_table")
+    builder.add_conditional_edges("write_audit", _route_after_audit, {"select_table": "select_table", "end": END})
     return builder.compile(checkpointer=checkpointer)
 
 
