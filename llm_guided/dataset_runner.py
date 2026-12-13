@@ -202,7 +202,7 @@ def _select_next_file(
     )
 
 
-def run_dataset_llm_guidance(
+def run_dataset_llm_guidance_legacy(
     files: dict[str, str | Path],
     output_dir: str | Path,
     profile_reports: dict[str, dict] | None = None,
@@ -371,3 +371,23 @@ def run_dataset_llm_guidance(
     _write_json(archived_report_path, report)
     _write_json(latest_report_path, report)
     return report
+
+
+
+def run_dataset_llm_guidance(
+    files: dict[str, str | Path],
+    output_dir: str | Path,
+    profile_reports: dict[str, dict] | None = None,
+    pipeline: LLMGuidedPipeline | None = None,
+    max_files: int = DEFAULT_MAX_FILES,
+) -> dict[str, Any]:
+    """Run the LangGraph-orchestrated one-plan-per-table preprocessing workflow."""
+    from orchestration.runner import run_langgraph_dataset_workflow
+
+    return run_langgraph_dataset_workflow(
+        files=files,
+        output_dir=output_dir,
+        profile_reports=profile_reports,
+        pipeline=pipeline,
+        max_files=max_files,
+    )
