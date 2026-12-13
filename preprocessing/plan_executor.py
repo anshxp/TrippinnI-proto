@@ -100,7 +100,10 @@ def execute_plan_on_dataframe(
     working = frame.copy(deep=True)
     events = []
     chunk_run_id = f"{run_id}_chunk_{chunk_number:06d}"
+    original_actions = plan.get("actions", [])
     for index, item in enumerate(validation["actions"], start=1):
+        original_item = original_actions[index - 1] if index - 1 < len(original_actions) else {}
+        calibration = original_item.get("calibration")
         started = time.monotonic()
         action_id = uuid.uuid4().hex
         try:
@@ -110,6 +113,7 @@ def execute_plan_on_dataframe(
                 archive_dir=Path(archive_dir),
                 run_id=chunk_run_id,
                 action_id=action_id,
+                calibration=calibration,
             )
             if not isinstance(result, dict) or result.get("status") != "committed":
                 raise RuntimeError(str(result.get("error", "Action did not commit.")) if isinstance(result, dict) else "Invalid handler result.")
