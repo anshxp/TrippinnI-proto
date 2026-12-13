@@ -20,6 +20,7 @@ def run_csv_with_plan(
     max_rows: int,
     archive_dir: str | Path,
     run_id: str,
+    approved: bool = False,
 ) -> dict[str, Any]:
     source = Path(input_path)
     destination = Path(output_dir)
@@ -52,7 +53,7 @@ def run_csv_with_plan(
                 flush=True,
             )
             processed, result = execute_plan_on_dataframe(
-                frame, plan, archive_dir=archive, run_id=run_id, chunk_number=chunk_number
+                frame, plan, archive_dir=archive, run_id=run_id, chunk_number=chunk_number, approved=approved
             )
             if result["status"] != "completed":
                 failed_chunks += 1
