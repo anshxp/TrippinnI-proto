@@ -1,0 +1,71 @@
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+import pandas as pd
+
+from orchestration.runner import run_langgraph_dataset_workflow
+
+
+class _SequenceProvider:
+    def __init__(self):
+        self.validated_responses = [
+            {"task": "file_selection", "selected_file": "table_a", "rationale": "Select first table."},
+            {"task": "file_selection", "selected_file": "table_b", "rationale": "Select second table."},
+        ]
+        self.plan_responses = [
+            {"actions": [], "rationale": "No justified transformations.", "stop": True},
+            {"actions": [], "rationale": "No justified transformations.", "stop": True},
+        ]
+        self.last_provider = "test"
+        self.last_model = "stub"
+        self.preferred_provider = "test"
+
+    def generate_json_validated(self, prompt, expected_task, max_output_tokens=4096):
+        response = self.validated_responses.pop(0)
+        if response["task"] != expected_task:
+            raise AssertionError("Unexpected validated task.")
+        return json.dumps(response)
+
+    def generate_json(self, prompt, max_output_tokens=4096):
+        return json.dumps(self.plan_responses.pop(0))
+
+
+class _Pipeline:
+    def __init__(self):
+        self.provider = _SequenceProvider()
+
+
+class LangGraphDatasetIntegrationTests(unittest.TestCase):
+    def test_two_tables_use_one_plan_each_and_execute_without_chunk_llm_calls(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            files = {}
+            for table in ("table_a", "table_b"):
+                source = root / f"{table}.csv"
+                pd.DataFrame({"record_id": [1, 2, 3], "value": [10.0, 20.0, 30.0]}).to_csv(source, index=False)
+                files[table] = source
+
+            result = run_langgraph_dataset_workflow(
+                files,
+                root / "outputs",
+                pipeline=_Pipeline(),
+                max_files=2,
+            )
+
+            self.assertEqual(result["selection_order"], ["table_a", "table_b"])
+            self.assertEqual(result["files_selected"], 2)
+            self.assertEqual(result["files"]["table_a"]["status"], "completed")
+            self.assertEqual(result["files"]["table_b"]["status"], "completed")
+            self.assertTrue(Path(result["graph_visualization"]).is_file())
+            self.assertTrue(Path(result["checkpoint_db"]).is_file())
+            for table in files:
+                execution_report = Path(result["files"][table]["execution_report"])
+                report = json.loads(execution_report.read_text(encoding="utf-8"))
+                self.assertEqual(report["llm_calls_during_chunk_execution"], 0)
+                self.assertEqual(report["plan_action_count"], 0)
+
+
+if __name__ == "__main__":
+    unittest.main()
