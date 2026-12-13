@@ -213,6 +213,22 @@ def run_langgraph_dataset_workflow(
             plan = dict(state.get("preprocessing_plan") or {})
             plan["actions"] = result["actions"]
             for action in plan["actions"]:
+                if action["action"] == "isolation_forest_flags":
+                    import joblib
+                    from sklearn.ensemble import IsolationForest
+                    columns = action["parameters"]["columns"]
+                    numeric = frame[columns].apply(pd.to_numeric, errors="coerce")
+                    valid_rows = numeric.notna().all(axis=1)
+                    model = IsolationForest(
+                        n_estimators=100,
+                        contamination=action["parameters"]["contamination"],
+                        random_state=42,
+                        n_jobs=1,
+                    )
+                    model.fit(numeric.loc[valid_rows])
+                    model_path = audit_dir / f"{table}_isolation_forest_model_{len(plan['actions'])}.joblib"
+                    joblib.dump(model, model_path)
+                    action["calibration"] = {"model_path": str(model_path), "fit_rows": int(valid_rows.sum())}
                 if action["action"] == "flag_iqr_outliers":
                     bounds = {}
                     for column in action["parameters"]["columns"]:
