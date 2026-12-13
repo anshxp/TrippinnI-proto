@@ -5,6 +5,10 @@ numpy>=1.26.0,<2.4
 scipy>=1.13.0
 requests>=2.32.0
 
+# LangGraph workflow orchestration and local durable checkpoints
+langgraph>=1.0.0,<2.0.0
+langgraph-checkpoint-sqlite>=3.0.0,<4.0.0
+
 # Machine Learning & Constraint Discovery
 scikit-learn>=1.5.0
 pyod>=2.0.0
