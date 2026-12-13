@@ -13,6 +13,7 @@ import config
 from llm_guided.pipeline import LLMGuidedPipeline
 from llm_guided.providers import ProviderRouter
 from preprocessing.csv_runtime import run_csv_chunks
+from preprocessing.csv_io import read_csv_preserving_codes
 
 PREFIX_ROWS = config.PROFILE_MAX_ROWS
 DEFAULT_MAX_FILES = 5
@@ -24,7 +25,7 @@ def read_prefix(path: str | Path, rows: int = PREFIX_ROWS) -> pd.DataFrame:
         raise ValueError("rows must be positive")
     suffixes = "".join(source.suffixes).lower()
     if suffixes.endswith((".csv", ".csv.gz")):
-        return pd.read_csv(source, nrows=rows, low_memory=False)
+        return read_csv_preserving_codes(source, nrows=rows, low_memory=False)
     if source.suffix.lower() == ".json":
         return pd.read_json(source, lines=True, nrows=rows)
     raise ValueError(f"Unsupported source format: {source.name}")

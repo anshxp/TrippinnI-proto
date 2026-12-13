@@ -4,9 +4,11 @@ on:
   push:
     branches:
       - langgraph-integration
+      - ehr-data-integrity-guardrails
   pull_request:
     branches:
       - LLM-guided-repeated-actions
+      - langgraph-integration
 
 jobs:
   langgraph-tests:
@@ -28,3 +30,4 @@ jobs:
           python -m unittest discover -s tests -p 'test_llm_guided_sequential.py' -v
           python -m unittest discover -s tests -p 'test_llm_guided_providers.py' -v
           python -m unittest discover -s tests -p 'test_boolean_and_run_archive.py' -v
+          python -m unittest discover -s tests -p 'test_csv_code_preservation.py' -v
