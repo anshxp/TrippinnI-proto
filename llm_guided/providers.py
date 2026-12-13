@@ -109,6 +109,8 @@ class LLMProvider:
         self.events: list[dict] = []
         self._last_request_at = 0.0
         self._token_reservations: deque[tuple[float, int]] = deque()
+        self.disabled_for_run = False
+        self.disabled_reason: str | None = None
 
     def _record(self, event: str, **details) -> None:
         self.events.append({
@@ -201,6 +203,25 @@ class LLMProvider:
                     f"elapsed={time.monotonic() - request_started:.1f}s."
                 )
                 return response
+            try:
+                rate_limit_body = json.dumps(response.json()).casefold()
+            except (ValueError, TypeError):
+                rate_limit_body = str(getattr(response, "text", "")).casefold()
+            daily_quota_exhausted = (
+                "tokens per day" in rate_limit_body
+                or re.search(r"\\btpd\\b", rate_limit_body) is not None
+                or "daily token quota" in rate_limit_body
+                or "token limit per day" in rate_limit_body
+            )
+            if daily_quota_exhausted:
+                self.disabled_for_run = True
+                self.disabled_reason = "daily_token_quota_exhausted"
+                self._record("provider_cooldown", reason=self.disabled_reason, status_code=429)
+                self._terminal_log(
+                    "DAILY TOKEN QUOTA EXHAUSTED: disabling this provider for the remainder "
+                    "of the current run; the router will use the next configured provider."
+                )
+                raise _response_error(provider_label, response)
             if attempt >= retries:
                 self._record("rate_limit_exhausted", attempt=attempt + 1)
                 raise _response_error(provider_label, response)
@@ -372,6 +393,15 @@ class ProviderRouter(LLMProvider):
             self.last_provider = None
         errors = []
         for provider in self.providers:
+            if getattr(provider, "disabled_for_run", False):
+                reason = getattr(provider, "disabled_reason", "provider_disabled")
+                self._record("provider_skipped", provider=provider.name, task=expected_task, reason=reason)
+                self._terminal_log(
+                    f"PROVIDER SKIPPED: {provider.name} is disabled for this run ({reason}); "
+                    "continuing with the next configured provider."
+                )
+                errors.append(f"{provider.name}: skipped ({reason})")
+                continue
             try:
                 raw = provider.generate_json(prompt, max_output_tokens)
                 parsed = json.loads(raw)
