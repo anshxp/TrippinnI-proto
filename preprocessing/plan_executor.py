@@ -29,6 +29,7 @@ def validate_table_plan(
     plan: dict[str, Any],
     *,
     allow_imputation: bool = False,
+    chunk_execution: bool = False,
 ) -> dict[str, Any]:
     """Validate every planned action against the table schema and safety policy."""
     specs, _ = build_action_registry()
@@ -46,7 +47,16 @@ def validate_table_plan(
             errors.append({"index": index, "action": name, "error": "Imputation is disabled by configuration."})
             continue
         try:
-            normalized = validate_action_parameters(frame, name, parameters)
+            normalized = validate_action_parameters(
+                frame,
+                name,
+                parameters,
+                allow_small_sample=(
+                    chunk_execution
+                    and name == "isolation_forest_flags"
+                    and bool((item.get("calibration") or {}).get("model_path"))
+                ),
+            )
             targets = []
             if "column" in normalized:
                 targets.append(normalized["column"])
@@ -86,7 +96,7 @@ def execute_plan_on_dataframe(
     """
     specs, handlers = build_action_registry()
     spec_map = {item.name: item for item in specs}
-    validation = validate_table_plan(frame, plan, allow_imputation=True)
+    validation = validate_table_plan(frame, plan, allow_imputation=True, chunk_execution=True)
     if not validation["valid"]:
         return frame.copy(deep=True), {
             "status": "failed", "error": "Plan no longer validates against this chunk.",
