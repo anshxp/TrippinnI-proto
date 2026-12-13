@@ -24,3 +24,4 @@ jobs:
       - name: Test LangGraph foundation and deterministic plan execution
         run: |
           python -m unittest discover -s tests -p 'test_langgraph_*.py' -v
+          python -m unittest discover -s tests -p 'test_provider_daily_quota.py' -v
