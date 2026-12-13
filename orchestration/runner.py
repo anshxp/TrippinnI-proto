@@ -212,6 +212,21 @@ def run_langgraph_dataset_workflow(
         if result["valid"]:
             plan = dict(state.get("preprocessing_plan") or {})
             plan["actions"] = result["actions"]
+            for action in plan["actions"]:
+                if action["action"] == "flag_iqr_outliers":
+                    bounds = {}
+                    for column in action["parameters"]["columns"]:
+                        q1 = frame[column].quantile(0.25)
+                        q3 = frame[column].quantile(0.75)
+                        spread = q3 - q1
+                        if pd.notna(spread) and spread != 0:
+                            bounds[column] = {
+                                "lower": float(q1 - 1.5 * spread),
+                                "upper": float(q3 + 1.5 * spread),
+                            }
+                        else:
+                            bounds[column] = {"lower": None, "upper": None}
+                    action["calibration"] = bounds
             return {
                 "preprocessing_plan": plan,
                 "plan_validation": result,
