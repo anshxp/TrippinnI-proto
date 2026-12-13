@@ -25,3 +25,6 @@ jobs:
         run: |
           python -m unittest discover -s tests -p 'test_langgraph_*.py' -v
           python -m unittest discover -s tests -p 'test_provider_daily_quota.py' -v
+          python -m unittest discover -s tests -p 'test_llm_guided_sequential.py' -v
+          python -m unittest discover -s tests -p 'test_llm_guided_providers.py' -v
+          python -m unittest discover -s tests -p 'test_boolean_and_run_archive.py' -v
