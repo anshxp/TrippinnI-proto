@@ -1,0 +1,102 @@
+"""Composable LangGraph state machine for the TrippinnI workflow."""
+from __future__ import annotations
+
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Any, Callable, Iterator, Mapping
+
+from langgraph.graph import END, START, StateGraph
+from orchestration.state import WorkflowState
+
+REQUIRED_NODE_NAMES = (
+    "initialize", "profile_dataset", "select_table", "profile_table",
+    "plan_table", "validate_plan", "approve_plan", "execute_table",
+    "profile_after", "evaluate_table", "write_audit",
+)
+
+
+def _route_after_selection(state: WorkflowState) -> str:
+    selected = state.get("current_table")
+    remaining = state.get("remaining_tables", [])
+    completed = state.get("completed_tables", [])
+    if not selected or selected == "STOP" or selected not in remaining:
+        return "end"
+    if len(completed) >= int(state.get("max_files", 5)):
+        return "end"
+    return "profile_table"
+
+
+def _route_after_validation(state: WorkflowState) -> str:
+    valid = (state.get("plan_validation") or {}).get("valid") is True
+    if valid:
+        return "approve_plan"
+    return "plan_table" if int(state.get("plan_attempts", 0)) <= int(state.get("max_plan_retries", 1)) else "write_audit"
+
+
+def _route_after_approval(state: WorkflowState) -> str:
+    if state.get("approval_required") is not True:
+        return "execute_table"
+    return "execute_table" if state.get("approval_status") == "approved" else "write_audit"
+
+
+def _route_after_evaluation(state: WorkflowState) -> str:
+    required = (state.get("evaluation_result") or {}).get("correction_required") is True
+    attempts = int(state.get("correction_attempts", 0))
+    maximum = int(state.get("max_correction_attempts", 0))
+    return "plan_table" if required and attempts < maximum else "write_audit"
+
+
+def _route_after_audit(state: WorkflowState) -> str:
+    if state.get("remaining_tables") and len(state.get("selected_tables", [])) < int(state.get("max_files", 5)):
+        return "select_table"
+    return "end"
+
+
+def build_workflow_graph(
+    node_handlers: Mapping[str, Callable[[WorkflowState], dict[str, Any]]],
+    *,
+    checkpointer: Any | None = None,
+):
+    """Compile the graph using real application handlers; no placeholder nodes."""
+    missing = sorted(set(REQUIRED_NODE_NAMES) - set(node_handlers))
+    extra = sorted(set(node_handlers) - set(REQUIRED_NODE_NAMES))
+    if missing:
+        raise ValueError(f"Missing LangGraph node handlers: {missing}")
+    if extra:
+        raise ValueError(f"Unknown LangGraph node handlers: {extra}")
+
+    builder = StateGraph(WorkflowState)
+    for name in REQUIRED_NODE_NAMES:
+        builder.add_node(name, node_handlers[name])
+    builder.add_edge(START, "initialize")
+    builder.add_edge("initialize", "profile_dataset")
+    builder.add_edge("profile_dataset", "select_table")
+    builder.add_conditional_edges("select_table", _route_after_selection, {"profile_table": "profile_table", "end": END})
+    builder.add_edge("profile_table", "plan_table")
+    builder.add_edge("plan_table", "validate_plan")
+    builder.add_conditional_edges("validate_plan", _route_after_validation, {
+        "approve_plan": "approve_plan", "plan_table": "plan_table", "write_audit": "write_audit"
+    })
+    builder.add_conditional_edges("approve_plan", _route_after_approval, {
+        "execute_table": "execute_table", "write_audit": "write_audit"
+    })
+    builder.add_edge("execute_table", "profile_after")
+    builder.add_edge("profile_after", "evaluate_table")
+    builder.add_conditional_edges("evaluate_table", _route_after_evaluation, {
+        "plan_table": "plan_table", "write_audit": "write_audit"
+    })
+    builder.add_edge("write_audit", "select_table")
+    return builder.compile(checkpointer=checkpointer)
+
+
+@contextmanager
+def open_sqlite_checkpointer(path: str | Path) -> Iterator[Any]:
+    """Open a local SQLite checkpoint saver (single-process demo/development)."""
+    try:
+        from langgraph.checkpoint.sqlite import SqliteSaver
+    except ImportError as exc:
+        raise RuntimeError("Install langgraph-checkpoint-sqlite to use SQLite checkpoints.") from exc
+    target = Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with SqliteSaver.from_conn_string(str(target)) as saver:
+        yield saver
