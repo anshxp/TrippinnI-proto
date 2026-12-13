@@ -2,7 +2,6 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
 
 import pandas as pd
 
@@ -24,11 +23,7 @@ class _SelectionProvider:
         remaining = json.loads(remaining_line)
         selected = next(name for name in self.order if name in remaining)
         self.calls.append((selected, "COMPLETED_TABLE_SUMMARIES=" in prompt, prompt))
-        return json.dumps({
-            "task": "file_selection",
-            "selected_file": selected,
-            "rationale": "Test sequence",
-        })
+        return json.dumps({"task": "file_selection", "selected_file": selected, "rationale": "Test sequence"})
 
 
 class SequentialWorkflowTests(unittest.TestCase):
@@ -43,50 +38,29 @@ class SequentialWorkflowTests(unittest.TestCase):
 
             provider = _SelectionProvider()
             pipeline = type("PipelineStub", (), {"provider": provider})()
-            processed_order = []
-
-            def fake_run_csv_chunks(source, *, output_dir, **kwargs):
-                self.assertEqual(kwargs["max_rows"], 20_000)
-                source = Path(source)
-                target_dir = Path(output_dir)
-                target_dir.mkdir(parents=True, exist_ok=True)
-                output = target_dir / f"{source.stem}_processed.csv"
-                pd.read_csv(source).to_csv(output, index=False)
-                report = target_dir / "chunk_report.json"
-                report.write_text("{}", encoding="utf-8")
-                processed_order.append(source.stem)
-                return {
-                    "output_file": str(output),
-                    "summary_report": str(report),
-                    "rows_processed": 2,
-                    "chunks_processed": 1,
-                }
-
-            with patch("llm_guided.dataset_runner.run_csv_chunks", side_effect=fake_run_csv_chunks):
-                result = run_dataset_llm_guidance(
-                    files,
-                    root / "out",
-                    profile_reports={
-                        "table_a": {
-                            "dataset": {"table_name": "table_a", "rows": 20_000, "missing_percentage": 12.5},
-                            "summary": {"missing_columns": 1},
-                            "columns": {
-                                "value": {
-                                    "pandas_dtype": "float64",
-                                    "semantic_type": "numeric",
-                                    "null_percentage": 12.5,
-                                    "statistics": {"raw_sample_values": ["must_not_be_sent"]},
-                                }
-                            },
-                        }
-                    },
-                    pipeline=pipeline,
-                    max_files=5,
-                )
+            result = run_dataset_llm_guidance(
+                files,
+                root / "out",
+                profile_reports={
+                    "table_a": {
+                        "dataset": {"table_name": "table_a", "rows": 20_000, "missing_percentage": 12.5},
+                        "summary": {"missing_columns": 1},
+                        "columns": {
+                            "value": {
+                                "pandas_dtype": "float64",
+                                "semantic_type": "numeric",
+                                "null_percentage": 12.5,
+                                "statistics": {"raw_sample_values": ["must_not_be_sent"]},
+                            }
+                        },
+                    }
+                },
+                pipeline=pipeline,
+                max_files=5,
+            )
 
             expected = ["table_c", "table_a", "table_b", "table_d", "table_e"]
             self.assertEqual(result["selection_order"], expected)
-            self.assertEqual(processed_order, expected)
             self.assertEqual(len(provider.calls), 5)
             self.assertEqual(provider.output_token_limits, [512] * 5)
             first_prompt = provider.calls[0][2]
@@ -101,8 +75,15 @@ class SequentialWorkflowTests(unittest.TestCase):
             self.assertEqual(result["remaining_files"], ["table_f"])
             for table in expected:
                 self.assertTrue(Path(result["files"][table]["after_profile"]).is_file())
+                self.assertTrue(Path(result["files"][table]["processed_file"]).is_file())
+                execution_report = json.loads(
+                    Path(result["files"][table]["execution_report"]).read_text(encoding="utf-8")
+                )
+                self.assertEqual(execution_report["llm_calls_during_chunk_execution"], 0)
+                self.assertEqual(execution_report["plan_execution_mode"],
+                                 "one_validated_table_plan_reused_for_every_chunk")
+                self.assertEqual(result["files"][table]["plan_action_count"], 0)
             self.assertTrue(Path(result["run_report"]).is_file())
-
 
     def test_selection_failure_writes_failure_report_without_processing(self):
         class FailingProvider:
@@ -114,12 +95,8 @@ class SequentialWorkflowTests(unittest.TestCase):
             source = root / "table_a.csv"
             pd.DataFrame({"id": [1], "value": [2]}).to_csv(source, index=False)
             pipeline = type("PipelineStub", (), {"provider": FailingProvider()})()
-
             result = run_dataset_llm_guidance(
-                {"table_a": source},
-                root / "out",
-                pipeline=pipeline,
-                max_files=1,
+                {"table_a": source}, root / "out", pipeline=pipeline, max_files=1
             )
 
             report_path = Path(result["run_report"])
@@ -129,8 +106,7 @@ class SequentialWorkflowTests(unittest.TestCase):
             self.assertEqual(result["selection_order"], ["__table_selection__"])
             self.assertEqual(result["remaining_files"], ["table_a"])
             saved = json.loads(report_path.read_text(encoding="utf-8"))
-            self.assertEqual(saved["errors"]["__table_selection__"].split(":", 1)[0], "RuntimeError")
-
+            self.assertEqual(saved["errors"]["__table_selection__"].split(": ", 1)[0], "RuntimeError")
 
 
 if __name__ == "__main__":
