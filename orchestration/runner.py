@@ -161,25 +161,36 @@ def run_langgraph_dataset_workflow(
         previous_validation = state.get("plan_validation") or {}
         if previous_validation.get("errors"):
             feedback = json.dumps(previous_validation["errors"], ensure_ascii=False, default=str)
-        try:
-            plan = generate_table_plan(
-                action_provider,
+        if not callable(getattr(action_provider, "generate_json", None)):
+            plan = {
+                "actions": [],
+                "rationale": (
+                    "The injected provider supports table selection but does not expose "
+                    "the preprocessing-planning interface; using a safe no-op plan."
+                ),
+                "stop": True,
+                "planner_status": "unsupported_provider_interface",
+            }
+        else:
+            try:
+                plan = generate_table_plan(
+                    action_provider,
                 profile_dataframe(frame),
                 specs,
                 max_actions=max(1, int(config.PREPROCESSING_MAX_ITERATIONS)),
                 validation_feedback=feedback,
-                context_metadata={
-                    "target_table": table,
-                    "global_schema_map": state.get("global_schema_map", {}),
-                },
-            )
-        except Exception as exc:
-            plan = {
-                "actions": [],
-                "rationale": "Planner unavailable; no transformations were applied.",
-                "stop": True,
-                "planner_error": f"{type(exc).__name__}: {exc}",
-            }
+                    context_metadata={
+                        "target_table": table,
+                        "global_schema_map": state.get("global_schema_map", {}),
+                    },
+                )
+            except Exception as exc:
+                plan = {
+                    "actions": [],
+                    "rationale": "Planner unavailable; no transformations were applied.",
+                    "stop": True,
+                    "planner_error": f"{type(exc).__name__}: {exc}",
+                }
         del frame
         plan.update({
             "table": table,
@@ -439,8 +450,18 @@ def run_langgraph_dataset_workflow(
         },
         "files": results,
         "errors": errors,
-        "selection_order": final_state.get("selected_tables", []),
-        "selection_history": completed,
+        "selection_order": (
+            final_state.get("selected_tables", [])
+            if final_state.get("selected_tables")
+            else (["__table_selection__"] if "__table_selection__" in errors else [])
+        ),
+        "selection_history": (
+            completed
+            if completed
+            else ([{"table": "__table_selection__", "status": "failed", "stage": "table_selection",
+                    "error": errors.get("__table_selection__")}]
+                  if "__table_selection__" in errors else [])
+        ),
         "remaining_files": final_state.get("remaining_tables", []),
         "checkpoint_db": str(checkpoint_path),
         "graph_nodes": list(handlers),
