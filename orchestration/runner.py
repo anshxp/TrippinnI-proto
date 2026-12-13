@@ -226,7 +226,10 @@ def run_langgraph_dataset_workflow(
                         n_jobs=1,
                     )
                     model.fit(numeric.loc[valid_rows])
-                    model_path = audit_dir / f"{table}_isolation_forest_model_{len(plan['actions'])}.joblib"
+                    import hashlib
+                    model_signature = json.dumps(action["parameters"], sort_keys=True).encode("utf-8")
+                    model_suffix = hashlib.sha256(model_signature).hexdigest()[:10]
+                    model_path = audit_dir / f"{table}_isolation_forest_model_{model_suffix}.joblib"
                     joblib.dump(model, model_path)
                     action["calibration"] = {"model_path": str(model_path), "fit_rows": int(valid_rows.sum())}
                 if action["action"] == "flag_iqr_outliers":
