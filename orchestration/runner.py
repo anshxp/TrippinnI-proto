@@ -193,6 +193,7 @@ def run_langgraph_dataset_workflow(
         return {"preprocessing_plan": plan, "plan_path": str(plan_path), "plan_attempts": attempt}
 
     def validate_plan(state):
+        table = state["current_table"]
         frame = read_prefix(state["current_source_path"], config.PROFILE_MAX_ROWS)
         plan = state.get("preprocessing_plan") or {}
         if plan.get("planner_error"):
@@ -208,7 +209,6 @@ def run_langgraph_dataset_workflow(
                 plan,
                 allow_imputation=config.PREPROCESSING_ALLOW_IMPUTATION,
             )
-        del frame
         if result["valid"]:
             plan = dict(state.get("preprocessing_plan") or {})
             plan["actions"] = result["actions"]
