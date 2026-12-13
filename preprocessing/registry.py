@@ -192,7 +192,9 @@ def median_imputation(df, *, parameters, archive_dir, run_id, action_id, **kwarg
     missing=df[c].isna(); count=int(missing.sum())
     if count == 0: return _result(df.copy(deep=True),"No missing values; no change.")
     if df[c].notna().sum()==0: raise ValueError("Cannot impute an all-missing column")
-    value=float(df[c].median()); root=Path(archive_dir)/"removed_or_replaced"; root.mkdir(parents=True,exist_ok=True)
+    calibration = kwargs.get("calibration") or {}
+    value = float(calibration["fill_value"]) if "fill_value" in calibration else float(df[c].median())
+    root=Path(archive_dir)/"removed_or_replaced"; root.mkdir(parents=True,exist_ok=True)
     path=root/f"{run_id}_changes.jsonl"
     with path.open("a",encoding="utf-8") as f:
         for pos in range(len(df)):
