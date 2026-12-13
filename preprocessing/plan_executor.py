@@ -104,6 +104,10 @@ def execute_plan_on_dataframe(
     for index, item in enumerate(validation["actions"], start=1):
         original_item = original_actions[index - 1] if index - 1 < len(original_actions) else {}
         calibration = original_item.get("calibration")
+        calibration_model = None
+        if item["action"] == "isolation_forest_flags" and calibration and calibration.get("model_path"):
+            import joblib
+            calibration_model = joblib.load(calibration["model_path"])
         started = time.monotonic()
         action_id = uuid.uuid4().hex
         try:
@@ -114,6 +118,7 @@ def execute_plan_on_dataframe(
                 run_id=chunk_run_id,
                 action_id=action_id,
                 calibration=calibration,
+                calibration_model=calibration_model,
             )
             if not isinstance(result, dict) or result.get("status") != "committed":
                 raise RuntimeError(str(result.get("error", "Action did not commit.")) if isinstance(result, dict) else "Invalid handler result.")
@@ -122,6 +127,7 @@ def execute_plan_on_dataframe(
                 "action": item["action"],
                 "parameters": item["parameters"],
                 "rationale": item["rationale"],
+                "calibration": calibration,
                 "status": "committed",
                 "summary": result.get("summary", ""),
                 "changed_records": int(result.get("changed_records", 0)),
