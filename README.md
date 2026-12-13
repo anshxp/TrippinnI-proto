@@ -399,4 +399,4 @@ The source file is never overwritten. The workflow continues to use `PROFILE_MAX
 
 SQLite checkpointing is intended for local, single-process development and demonstrations. A multi-worker deployment should use a shared production checkpointer such as PostgreSQL. Graph state stores metadata and artifact paths, not patient-level DataFrames or clinical notes.
 
-The standalone legacy `preprocessing.csv_runtime` entry point remains separate; the sequential LangGraph workflow uses `preprocessing.planned_csv_runtime` for deterministic plan execution.
+The provider router also disables a provider for the remainder of the run after an explicit daily-token-quota exhaustion response, avoiding repeated waits/retries against an exhausted TPD quota. Temporary rate limits and transient errors retain bounded retry/failover handling. The standalone legacy `preprocessing.csv_runtime` entry point remains separate; the sequential LangGraph workflow uses `preprocessing.planned_csv_runtime` for deterministic plan execution.
