@@ -160,8 +160,8 @@ def isolation_forest(df, *, parameters, **kwargs):
     cols = normalized["columns"]
     frame = df[cols].apply(pd.to_numeric, errors="coerce")
     valid = frame.notna().all(axis=1)
-    if int(valid.sum()) < 20:
-        raise ValueError("Isolation Forest requires at least 20 complete rows")
+    if int(valid.sum()) < 20 and kwargs.get("calibration_model") is None:
+        raise ValueError("Isolation Forest requires at least 20 complete rows when fitting a new model")
     model = kwargs.get("calibration_model")
     if model is None:
         model = IsolationForest(
