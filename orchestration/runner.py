@@ -1,0 +1,382 @@
+"""LangGraph-backed sequential EHR preprocessing workflow."""
+from __future__ import annotations
+
+import json
+import uuid
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+import pandas as pd
+
+import config
+from orchestration.langgraph_base import build_workflow_graph, open_sqlite_checkpointer
+from preprocessing.agent import HostedLLMPlanner
+from preprocessing.plan_executor import validate_table_plan
+from preprocessing.planned_csv_runtime import run_csv_with_plan
+from preprocessing.registry import build_action_registry, profile_dataframe
+from preprocessing.table_plan import generate_table_plan
+
+
+def run_langgraph_dataset_workflow(
+    files: dict[str, str | Path],
+    output_dir: str | Path,
+    *,
+    profile_reports: dict[str, dict] | None = None,
+    pipeline=None,
+    max_files: int = 5,
+) -> dict[str, Any]:
+    """Run sequential table selection and one validated preprocessing plan per table."""
+    from llm_guided.dataset_runner import (
+        _compact_completed_profile,
+        _compact_initial_profile,
+        _profile_prefix,
+        _select_next_file,
+        _write_json,
+        read_prefix,
+        build_global_schema_map,
+    )
+    from llm_guided.pipeline import LLMGuidedPipeline
+    from llm_guided.providers import ProviderRouter
+
+    if max_files < 1:
+        raise ValueError("max_files must be positive")
+    if not files:
+        raise ValueError("No source files were supplied.")
+    run_id = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ") + "_" + uuid.uuid4().hex[:8]
+    output = Path(output_dir)
+    guidance_dir = output / "guidance"
+    run_root = guidance_dir / "runs" / run_id
+    profile_dir = run_root / "profiling"
+    processing_dir = run_root / "sequential_preprocessing"
+    audit_dir = run_root / "audit"
+    for directory in (profile_dir, processing_dir, audit_dir):
+        directory.mkdir(parents=True, exist_ok=True)
+
+    selector = pipeline or LLMGuidedPipeline()
+    action_provider = (
+        ProviderRouter(preferred_provider=config.PREPROCESSING_PROVIDER)
+        if isinstance(selector.provider, ProviderRouter)
+        else selector.provider
+    )
+    planner = HostedLLMPlanner(provider=action_provider)
+    specs, _ = build_action_registry()
+    if not config.PREPROCESSING_ALLOW_IMPUTATION:
+        specs = [spec for spec in specs if spec.name != "median_imputation"]
+
+    def initialize(state):
+        return {
+            "run_id": run_id,
+            "max_files": max_files,
+            "max_plan_retries": 1,
+            "max_correction_attempts": 0,
+            "profile_max_rows": config.PROFILE_MAX_ROWS,
+            "remaining_tables": sorted(files),
+            "selected_tables": [],
+            "completed_tables": [],
+            "errors": [],
+            "status": "running",
+            "stop_reason": "",
+        }
+
+    def profile_dataset(state):
+        schema_map = build_global_schema_map(files)
+        initial_profiles = {
+            table: _compact_initial_profile(profile_reports[table])
+            for table in sorted(files)
+            if profile_reports and isinstance(profile_reports.get(table), dict)
+        }
+        schema_path = run_root / "global_schema_map.json"
+        initial_path = profile_dir / "initial_profile_summaries.json"
+        _write_json(schema_path, schema_map)
+        _write_json(initial_path, initial_profiles)
+        return {
+            "global_schema_map": schema_map,
+            "schema_map_path": str(schema_path),
+            "initial_profile_summaries": initial_profiles,
+            "initial_profile_path": str(initial_path),
+        }
+
+    def select_table(state):
+        decision = _select_next_file(
+            selector,
+            state.get("global_schema_map", {}),
+            list(state.get("remaining_tables", [])),
+            [_compact_completed_profile(item) for item in state.get("completed_tables", [])],
+            state.get("initial_profile_summaries", {}),
+        )
+        table = decision["selected_file"]
+        if table == "STOP":
+            return {"current_table": "STOP", "stop_reason": "llm_selected_stop"}
+        source = Path(files[table])
+        selected = list(state.get("selected_tables", []))
+        if table not in selected:
+            selected.append(table)
+        print(f"\n[LANGGRAPH] selected table {len(selected)}/{max_files}: {table}", flush=True)
+        print(f"[LANGGRAPH] selection rationale: {decision.get('rationale', '')}", flush=True)
+        return {
+            "current_table": table,
+            "current_source_path": str(source),
+            "selection_rationale": str(decision.get("rationale", "")),
+            "selection_provider": decision.get("provider"),
+            "selection_model": decision.get("model"),
+            "selected_tables": selected,
+            "plan_attempts": 0,
+            "correction_attempts": 0,
+            "preprocessing_plan": {},
+            "plan_validation": {},
+            "approval_required": False,
+            "approval_status": "not_required",
+            "execution_result": {},
+            "evaluation_result": {},
+        }
+
+    def profile_table(state):
+        table = state["current_table"]
+        frame = read_prefix(state["current_source_path"], config.PROFILE_MAX_ROWS)
+        before = _profile_prefix(table, frame, "before_preprocessing")
+        profile_path = profile_dir / f"{table}_before_profile_20k.json"
+        _write_json(profile_path, before)
+        planning_profile = profile_dataframe(frame)
+        del frame
+        return {
+            "current_table_profile": planning_profile,
+            "before_profile": before,
+            "before_profile_path": str(profile_path),
+        }
+
+    def plan_table(state):
+        table = state["current_table"]
+        frame = read_prefix(state["current_source_path"], config.PROFILE_MAX_ROWS)
+        attempt = int(state.get("plan_attempts", 0)) + 1
+        feedback = ""
+        previous_validation = state.get("plan_validation") or {}
+        if previous_validation.get("errors"):
+            feedback = json.dumps(previous_validation["errors"], ensure_ascii=False, default=str)
+        plan = generate_table_plan(
+            action_provider,
+            profile_dataframe(frame),
+            specs,
+            max_actions=max(1, int(config.PREPROCESSING_MAX_ITERATIONS)),
+            validation_feedback=feedback,
+            context_metadata={
+                "target_table": table,
+                "global_schema_map": state.get("global_schema_map", {}),
+            },
+        )
+        del frame
+        plan.update({
+            "table": table,
+            "planner_provider": getattr(action_provider, "last_provider", None),
+            "planner_model": getattr(action_provider, "last_model", None),
+            "plan_attempt": attempt,
+        })
+        plan_path = audit_dir / f"{table}_preprocessing_plan.json"
+        _write_json(plan_path, plan)
+        print(f"[LANGGRAPH] {table}: generated one table-level plan with {len(plan.get('actions', []))} action(s)", flush=True)
+        return {"preprocessing_plan": plan, "plan_path": str(plan_path), "plan_attempts": attempt}
+
+    def validate_plan(state):
+        frame = read_prefix(state["current_source_path"], config.PROFILE_MAX_ROWS)
+        result = validate_table_plan(
+            frame,
+            state.get("preprocessing_plan") or {},
+            allow_imputation=config.PREPROCESSING_ALLOW_IMPUTATION,
+        )
+        del frame
+        if result["valid"]:
+            plan = dict(state.get("preprocessing_plan") or {})
+            plan["actions"] = result["actions"]
+            return {
+                "preprocessing_plan": plan,
+                "plan_validation": result,
+                "approval_required": result["approval_required"],
+            }
+        print(f"[LANGGRAPH] {state['current_table']}: plan validation rejected: {result['errors']}", flush=True)
+        return {"plan_validation": result}
+
+    def approve_plan(state):
+        if state.get("approval_required"):
+            # Approval is deliberately fail-closed. A future UI/CLI approval
+            # interaction can resume this graph with approval_status='approved'.
+            status = state.get("approval_status", "pending")
+            return {"approval_status": status}
+        return {"approval_status": "not_required"}
+
+    def execute_table(state):
+        table = state["current_table"]
+        result = run_csv_with_plan(
+            state["current_source_path"],
+            plan=state.get("preprocessing_plan") or {"actions": []},
+            output_dir=processing_dir / table,
+            chunksize=config.PREPROCESSING_CHUNK_SIZE,
+            max_rows=config.PROFILE_MAX_ROWS,
+            archive_dir=processing_dir / table / "archive",
+            run_id=run_id + "_" + table,
+            approved=state.get("approval_status") == "approved",
+        )
+        print(f"[LANGGRAPH] {table}: deterministic chunk execution {result['status']}; LLM calls in chunk loop=0", flush=True)
+        return {"execution_result": result}
+
+    def profile_after(state):
+        table = state["current_table"]
+        result = state.get("execution_result") or {}
+        processed = result.get("output_file")
+        if not processed or not Path(processed).is_file():
+            return {"post_profile": {}, "post_profile_path": ""}
+        frame = read_prefix(processed, config.PROFILE_MAX_ROWS)
+        after = _profile_prefix(table, frame, "after_preprocessing")
+        del frame
+        path = profile_dir / f"{table}_after_profile_20k.json"
+        _write_json(path, after)
+        return {"post_profile": after, "post_profile_path": str(path)}
+
+    def evaluate_table(state):
+        execution = state.get("execution_result") or {}
+        before = state.get("before_profile") or {}
+        after = state.get("post_profile") or {}
+        before_columns = before.get("columns", {})
+        after_columns = after.get("columns", {})
+        evaluation = {
+            "execution_status": execution.get("status", "unknown"),
+            "rows_before": (before.get("dataset") or {}).get("source_rows_inspected"),
+            "rows_after": (after.get("dataset") or {}).get("source_rows_inspected"),
+            "column_count_before": len(before_columns),
+            "column_count_after": len(after_columns),
+            "row_count_preserved": (
+                (before.get("dataset") or {}).get("source_rows_inspected")
+                == (after.get("dataset") or {}).get("source_rows_inspected")
+            ),
+            "correction_required": False,
+            "note": "Structural post-profile recorded. Clinical validity and statistical imputation quality require separate task-specific evaluation.",
+        }
+        return {"evaluation_result": evaluation}
+
+    def write_audit(state):
+        table = state["current_table"]
+        execution = state.get("execution_result") or {}
+        status = execution.get("status", "not_executed")
+        if state.get("approval_required") and state.get("approval_status") != "approved":
+            status = "approval_required"
+        elif not (state.get("plan_validation") or {}).get("valid", False):
+            status = "failed"
+        item = {
+            "table": table,
+            "status": status,
+            "selection_rationale": state.get("selection_rationale", ""),
+            "selection_provider": state.get("selection_provider"),
+            "selection_model": state.get("selection_model"),
+            "source_file": state.get("current_source_path"),
+            "before_profile": state.get("before_profile_path"),
+            "preprocessing_plan": state.get("plan_path"),
+            "plan_validation": state.get("plan_validation"),
+            "execution_report": execution.get("summary_report"),
+            "processed_file": execution.get("output_file"),
+            "after_profile": state.get("post_profile_path"),
+            "rows_processed": execution.get("rows_processed", 0),
+            "chunks_processed": execution.get("chunks_processed", 0),
+            "failed_chunks": execution.get("failed_chunks", 0),
+            "evaluation": state.get("evaluation_result", {}),
+            "plan_action_count": len((state.get("preprocessing_plan") or {}).get("actions", [])),
+            "llm_calls_during_chunk_execution": 0,
+        }
+        table_audit = audit_dir / f"{table}_audit.json"
+        _write_json(table_audit, item)
+        item["audit_path"] = str(table_audit)
+        completed = list(state.get("completed_tables", []))
+        completed.append({
+            "table": table,
+            "status": status,
+            "selection_rationale": item["selection_rationale"],
+            "post_profile": state.get("post_profile", {}),
+            "error": execution.get("error"),
+        })
+        remaining = [name for name in state.get("remaining_tables", []) if name != table]
+        errors = list(state.get("errors", []))
+        if status not in {"completed"}:
+            errors.append(f"{table}: {status}")
+        print(f"[LANGGRAPH] {table}: table workflow finished with status={status}", flush=True)
+        return {
+            "completed_tables": completed,
+            "remaining_tables": remaining,
+            "errors": errors,
+            "last_table_audit": str(table_audit),
+        }
+
+    handlers = {
+        "initialize": initialize,
+        "profile_dataset": profile_dataset,
+        "select_table": select_table,
+        "profile_table": profile_table,
+        "plan_table": plan_table,
+        "validate_plan": validate_plan,
+        "approve_plan": approve_plan,
+        "execute_table": execute_table,
+        "profile_after": profile_after,
+        "evaluate_table": evaluate_table,
+        "write_audit": write_audit,
+    }
+    checkpoint_path = guidance_dir / "checkpoints" / f"{run_id}.sqlite"
+    initial_state = {
+        "dataset_path": str(Path(output).resolve()),
+        "output_dir": str(run_root.resolve()),
+        "max_files": max_files,
+        "max_plan_retries": 1,
+        "max_correction_attempts": 0,
+        "remaining_tables": sorted(files),
+        "selected_tables": [],
+        "completed_tables": [],
+        "errors": [],
+        "status": "running",
+    }
+    with open_sqlite_checkpointer(checkpoint_path) as checkpointer:
+        graph = build_workflow_graph(handlers, checkpointer=checkpointer)
+        final_state = graph.invoke(
+            initial_state,
+            {"configurable": {"thread_id": run_id}},
+        )
+
+    completed = final_state.get("completed_tables", [])
+    results = {}
+    for item in completed:
+        table = item["table"]
+        results[table] = item
+    errors = {}
+    for entry in final_state.get("errors", []):
+        key, _, value = entry.partition(": ")
+        errors[key] = value or entry
+    report = {
+        "workflow_version": "langgraph-sequential-preprocessing-1.0",
+        "run_id": run_id,
+        "run_directory": str(run_root),
+        "max_files": max_files,
+        "files_selected": len(final_state.get("selected_tables", [])),
+        "schema_map": str(run_root / "global_schema_map.json"),
+        "initial_profile_summaries": str(profile_dir / "initial_profile_summaries.json"),
+        "preprocessing_row_limit": config.PROFILE_MAX_ROWS,
+        "provider_preferences": {
+            "table_selection": getattr(selector.provider, "preferred_provider", None),
+            "preprocessing_plan": getattr(action_provider, "preferred_provider", None),
+        },
+        "files": results,
+        "errors": errors,
+        "selection_order": final_state.get("selected_tables", []),
+        "selection_history": completed,
+        "remaining_files": final_state.get("remaining_tables", []),
+        "checkpoint_db": str(checkpoint_path),
+        "graph_nodes": list(handlers),
+        "note": (
+            "LangGraph orchestrates dataset/table decisions, validation routing, execution, evaluation and checkpoints. "
+            "One hosted LLM plan is generated per table (bounded correction retry only); the same validated plan is "
+            "applied locally to each chunk. No LLM calls occur in the chunk loop. Profiling/preprocessing is capped "
+            "at the first configured 20,000 rows. Source files are never overwritten."
+        ),
+    }
+    report_path = guidance_dir / "runs" / f"sequential_run_{run_id}.json"
+    latest_path = guidance_dir / "sequential_run_report.json"
+    report["run_report"] = str(report_path)
+    report["latest_run_report"] = str(latest_path)
+    from llm_guided.dataset_runner import _write_json
+    _write_json(report_path, report)
+    _write_json(latest_path, report)
+    return report
