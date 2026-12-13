@@ -209,7 +209,7 @@ class LLMProvider:
                 rate_limit_body = str(getattr(response, "text", "")).casefold()
             daily_quota_exhausted = (
                 "tokens per day" in rate_limit_body
-                or re.search(r"\\btpd\\b", rate_limit_body) is not None
+                or re.search(r"\btpd\b", rate_limit_body) is not None
                 or "daily token quota" in rate_limit_body
                 or "token limit per day" in rate_limit_body
             )
