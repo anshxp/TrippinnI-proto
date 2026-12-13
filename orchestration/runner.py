@@ -246,6 +246,7 @@ def run_langgraph_dataset_workflow(
                         else:
                             bounds[column] = {"lower": None, "upper": None}
                     action["calibration"] = bounds
+            _write_json(Path(state["plan_path"]), plan)
             return {
                 "preprocessing_plan": plan,
                 "plan_validation": result,
