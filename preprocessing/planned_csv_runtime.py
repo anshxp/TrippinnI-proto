@@ -35,6 +35,7 @@ def run_csv_with_plan(
     output_path = destination / f"{stem}_processed.csv"
     temporary = destination / f".{stem}_processed.tmp"
     report_path = destination / f"{stem}_planned_execution_report.json"
+    action_log_path = archive / f"{run_id}_planned_action_log.jsonl"
     if temporary.exists():
         temporary.unlink()
 
@@ -65,6 +66,9 @@ def run_csv_with_plan(
                 header=chunk_number == 1,
                 index=False,
             )
+            for event in result.get("actions", []):
+                with action_log_path.open("a", encoding="utf-8") as log:
+                    log.write(json.dumps({"run_id": run_id, "table": source.name, "chunk": chunk_number, **event}, ensure_ascii=False, default=str) + "\\n")
             chunks.append({
                 "chunk": chunk_number,
                 "rows": len(frame),
@@ -97,6 +101,7 @@ def run_csv_with_plan(
         "plan_action_count": len(plan.get("actions", [])),
         "plan_execution_mode": "one_validated_table_plan_reused_for_every_chunk",
         "llm_calls_during_chunk_execution": 0,
+        "action_log": str(action_log_path),
         "chunks": chunks,
     }
     report_path.write_text(json.dumps(report, indent=2, ensure_ascii=False, default=str), encoding="utf-8")
