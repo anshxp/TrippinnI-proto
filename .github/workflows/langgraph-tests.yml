@@ -4,9 +4,11 @@ on:
   push:
     branches:
       - langgraph-integration
+      - ehr-data-integrity-guardrails
   pull_request:
     branches:
       - LLM-guided-repeated-actions
+      - langgraph-integration
 
 jobs:
   langgraph-tests:
