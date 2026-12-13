@@ -7,6 +7,7 @@ from llm_guided.providers import GroqProvider, ProviderRouter
 
 
 class _Response:
+    status_code = 200
     ok = True
     text = ""
 
