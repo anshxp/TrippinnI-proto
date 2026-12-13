@@ -36,10 +36,16 @@ def run_csv_with_plan(
     temporary = destination / f".{stem}_processed.tmp"
     report_path = destination / f"{stem}_planned_execution_report.json"
     action_log_path = archive / f"{run_id}_planned_action_log.jsonl"
+    chunk_root = destination / "chunks"
+    chunk_root.mkdir(parents=True, exist_ok=True)
     if temporary.exists():
         temporary.unlink()
+    if action_log_path.exists():
+        action_log_path.unlink()
 
-    chunks = []
+    chunks: list[dict[str, Any]] = []
+    chunk_paths: list[Path] = []
+    output_columns: list[str] = []
     rows_processed = 0
     committed_actions = 0
     failed_chunks = 0
@@ -54,32 +60,58 @@ def run_csv_with_plan(
                 flush=True,
             )
             processed, result = execute_plan_on_dataframe(
-                frame, plan, archive_dir=archive, run_id=run_id, chunk_number=chunk_number, approved=approved
+                frame,
+                plan,
+                archive_dir=archive,
+                run_id=run_id,
+                chunk_number=chunk_number,
+                approved=approved,
             )
             if result["status"] != "completed":
                 failed_chunks += 1
             committed_actions += int(result.get("committed_actions", 0))
             rows_processed += len(frame)
-            processed.to_csv(
-                temporary,
-                mode="a" if chunk_number > 1 else "w",
-                header=chunk_number == 1,
-                index=False,
-            )
+            chunk_path = chunk_root / f"{stem}_{run_id}_chunk_{chunk_number:06d}.csv"
+            processed.to_csv(chunk_path, index=False)
+            chunk_paths.append(chunk_path)
+            header = list(processed.columns)
+            for column in header:
+                if column not in output_columns:
+                    output_columns.append(column)
             for event in result.get("actions", []):
                 with action_log_path.open("a", encoding="utf-8") as log:
-                    log.write(json.dumps({"run_id": run_id, "table": source.name, "chunk": chunk_number, **event}, ensure_ascii=False, default=str) + "\\n")
+                    log.write(
+                        json.dumps(
+                            {"run_id": run_id, "table": source.name, "chunk": chunk_number, **event},
+                            ensure_ascii=False,
+                            default=str,
+                        ) + "\\n"
+                    )
             chunks.append({
                 "chunk": chunk_number,
                 "rows": len(frame),
                 "status": result["status"],
+                "output_columns": header,
                 "actions": result.get("actions", []),
                 "error": result.get("error"),
             })
             del frame, processed, result
             gc.collect()
-        if chunk_number == 0:
+
+        if not chunk_paths:
             pd.read_csv(source, nrows=0).to_csv(temporary, index=False)
+        else:
+            for index, chunk_path in enumerate(chunk_paths):
+                output_chunk = pd.read_csv(chunk_path, low_memory=False)
+                output_chunk = output_chunk.reindex(columns=output_columns)
+                output_chunk.to_csv(
+                    temporary,
+                    mode="a" if index else "w",
+                    header=index == 0,
+                    index=False,
+                )
+                del output_chunk
+                gc.collect()
         temporary.replace(output_path)
     except Exception:
         if temporary.exists():
@@ -87,6 +119,7 @@ def run_csv_with_plan(
         raise
 
     status = "completed" if failed_chunks == 0 else ("partial" if failed_chunks < chunk_number else "failed")
+    schema_signatures = {tuple(item.get("output_columns", [])) for item in chunks}
     report = {
         "status": status,
         "run_id": run_id,
@@ -101,6 +134,8 @@ def run_csv_with_plan(
         "plan_action_count": len(plan.get("actions", [])),
         "plan_execution_mode": "one_validated_table_plan_reused_for_every_chunk",
         "llm_calls_during_chunk_execution": 0,
+        "chunk_schema_variation": len(schema_signatures) > 1,
+        "output_columns": output_columns,
         "action_log": str(action_log_path),
         "chunks": chunks,
     }
