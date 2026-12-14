@@ -8,6 +8,7 @@ on:
   pull_request:
     branches:
       - LLM-guided-repeated-actions
+      - langgraph-integration
 
 jobs:
   langgraph-tests:
