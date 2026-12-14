@@ -5,6 +5,8 @@ import traceback
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
+
+from preprocessing.csv_io import read_csv_prefix
 from typing import Any
 
 import pandas as pd
@@ -24,7 +26,7 @@ def read_prefix(path: str | Path, rows: int = PREFIX_ROWS) -> pd.DataFrame:
         raise ValueError("rows must be positive")
     suffixes = "".join(source.suffixes).lower()
     if suffixes.endswith((".csv", ".csv.gz")):
-        return pd.read_csv(source, nrows=rows, low_memory=False)
+        return read_csv_prefix(source, rows)
     if source.suffix.lower() == ".json":
         return pd.read_json(source, lines=True, nrows=rows)
     raise ValueError(f"Unsupported source format: {source.name}")
