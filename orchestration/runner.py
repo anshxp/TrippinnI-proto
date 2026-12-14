@@ -16,6 +16,8 @@ from preprocessing.plan_executor import validate_table_plan
 from preprocessing.planned_csv_runtime import run_csv_with_plan
 from preprocessing.registry import build_action_registry, profile_dataframe
 from preprocessing.table_plan import generate_table_plan
+from quality.healthcare_semantic import HealthcareSemanticValidator
+from quality.preprocessing_integrity import PreprocessingIntegrityEvaluator
 
 
 def run_langgraph_dataset_workflow(
@@ -340,6 +342,64 @@ def run_langgraph_dataset_workflow(
             "correction_required": False,
             "note": "Structural post-profile recorded. Clinical validity and statistical imputation quality require separate task-specific evaluation.",
         }
+
+        processed_path = execution.get("output_file")
+        source_path = state.get("current_source_path")
+        if not processed_path or not source_path or not Path(processed_path).is_file():
+            evaluation["data_quality"] = {
+                "status": "not_evaluated",
+                "reason": "A processed output file was not available.",
+            }
+            return {"evaluation_result": evaluation}
+
+        # Evaluate exactly the same bounded prefix on both sides. The CSV
+        # reader explicitly preserves code-like identifiers as strings.
+        source_frame = read_prefix(source_path, config.PROFILE_MAX_ROWS)
+        processed_frame = read_prefix(processed_path, config.PROFILE_MAX_ROWS)
+        table = state["current_table"]
+
+        integrity = PreprocessingIntegrityEvaluator().evaluate(
+            source_frame, processed_frame, table=table
+        )
+        semantic_validator = HealthcareSemanticValidator()
+        semantic_before = semantic_validator.validate(source_frame, table=table)
+        semantic_after = semantic_validator.validate(processed_frame, table=table)
+
+        before_counts = {}
+        after_counts = {}
+        for issue in semantic_before.issues:
+            before_counts[issue.issue_type] = before_counts.get(issue.issue_type, 0) + 1
+        for issue in semantic_after.issues:
+            after_counts[issue.issue_type] = after_counts.get(issue.issue_type, 0) + 1
+        issue_types = sorted(set(before_counts) | set(after_counts))
+        semantic_delta = {
+            issue_type: {
+                "before_count": before_counts.get(issue_type, 0),
+                "after_count": after_counts.get(issue_type, 0),
+                "count_delta": after_counts.get(issue_type, 0) - before_counts.get(issue_type, 0),
+            }
+            for issue_type in issue_types
+        }
+
+        data_quality = {
+            "status": "completed",
+            "scope": "same bounded source/output prefix",
+            "row_limit": config.PROFILE_MAX_ROWS,
+            "integrity": integrity.to_dict(),
+            "semantic_before": semantic_before.to_dict(),
+            "semantic_after": semantic_after.to_dict(),
+            "semantic_issue_count_delta": semantic_delta,
+            "interpretation": (
+                "Semantic issue deltas are aggregate counts, not row-level adjudications. "
+                "Integrity checks are observational and never modify data."
+            ),
+        }
+        dq_path = audit_dir / f"{table}_data_quality_evaluation.json"
+        _write_json(dq_path, data_quality)
+        data_quality["report_path"] = str(dq_path)
+        evaluation["data_quality"] = data_quality
+
+        del source_frame, processed_frame
         return {"evaluation_result": evaluation}
 
     def write_audit(state):
