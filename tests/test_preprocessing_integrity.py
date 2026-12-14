@@ -1,0 +1,79 @@
+import pandas as pd
+
+from quality.preprocessing_integrity import PreprocessingIntegrityEvaluator
+
+
+def test_detects_icd_leading_zero_loss():
+    source = pd.DataFrame({"icd_code": ["00123", "A123", "0456"]})
+    processed = pd.DataFrame({"icd_code": [123, "A123", 456]})
+
+    result = PreprocessingIntegrityEvaluator().evaluate(source, processed, table="diagnoses")
+
+    issue = next(i for i in result.issues if i.issue_type == "code_leading_zero_loss")
+    assert issue.severity == "CRITICAL"
+    assert issue.original_value == 2
+
+
+def test_detects_temporal_order_violations():
+    source = pd.DataFrame({
+        "admittime": ["2025-01-01", "2025-02-01"],
+        "dischtime": ["2025-01-02", "2025-02-02"],
+    })
+    processed = pd.DataFrame({
+        "admittime": ["2025-01-01", "2025-02-03"],
+        "dischtime": ["2025-01-02", "2025-02-02"],
+    })
+
+    result = PreprocessingIntegrityEvaluator().evaluate(source, processed, table="admissions")
+
+    issue = next(i for i in result.issues if i.issue_type == "temporal_order_violation")
+    assert issue.metadata["violating_rows"] == 1
+
+
+def test_detects_identifier_dtype_drift_without_value_change():
+    source = pd.DataFrame({"hadm_id": pd.Series([10, 20], dtype="int64")})
+    processed = pd.DataFrame({"hadm_id": pd.Series([10.0, 20.0], dtype="float64")})
+
+    result = PreprocessingIntegrityEvaluator().evaluate(source, processed)
+
+    issue = next(i for i in result.issues if i.issue_type == "identifier_dtype_drift")
+    assert issue.severity == "MEDIUM"
+    assert issue.metadata["mismatched_values"] == 0
+
+
+def test_detects_identifier_value_change_and_row_count_change():
+    source = pd.DataFrame({"subject_id": [1, 2, 3]})
+    processed = pd.DataFrame({"subject_id": [1, 99]})
+
+    result = PreprocessingIntegrityEvaluator().evaluate(source, processed)
+
+    types = {issue.issue_type for issue in result.issues}
+    assert "row_count_change" in types
+    assert "identifier_value_changed" in types
+
+
+def test_detects_new_missingness_and_zero_yield_flags():
+    source = pd.DataFrame({"value": [1.0, 2.0], "iqr_outlier_flag": [False, True]})
+    processed = pd.DataFrame({"value": [1.0, None], "iqr_outlier_flag": [False, False]})
+
+    result = PreprocessingIntegrityEvaluator().evaluate(source, processed)
+
+    assert any(i.issue_type == "missingness_regression" for i in result.issues)
+    zero_yield = next(i for i in result.issues if i.issue_type == "zero_yield_flag")
+    assert zero_yield.metadata["flagged_rows"] == 0
+
+
+def test_does_not_flag_valid_table():
+    source = pd.DataFrame({
+        "subject_id": [1, 2],
+        "icd_code": ["00123", "A123"],
+        "admittime": ["2025-01-01", "2025-02-01"],
+        "dischtime": ["2025-01-02", "2025-02-02"],
+        "value": [1, 2],
+    })
+    processed = source.copy()
+
+    result = PreprocessingIntegrityEvaluator().evaluate(source, processed)
+
+    assert result.issue_count == 0
+    assert result.statistics["status"] == "no_regressions_detected"
