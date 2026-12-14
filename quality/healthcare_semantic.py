@@ -51,6 +51,31 @@ class HealthcareSemanticValidator:
         result.statistics["status"] = "violations_detected" if result.issues else "no_violations_detected"
         return result
 
+    def detect(self, dataset: Any, profile: Any = None) -> DetectorResult:
+        """Adapter for the project's multi-table detector interface."""
+        aggregate = DetectorResult(detector_name=self.NAME)
+        if isinstance(dataset, pd.DataFrame):
+            datasets = {"dataset": dataset}
+        elif isinstance(dataset, dict):
+            datasets = dataset
+        else:
+            aggregate.success = False
+            aggregate.error = "dataset must be a DataFrame or mapping of table names to DataFrames"
+            return aggregate
+
+        for table_name, dataframe in datasets.items():
+            if not isinstance(dataframe, pd.DataFrame):
+                continue
+            result = self.validate(dataframe, table=str(table_name))
+            aggregate.issues.extend(result.issues)
+            aggregate.statistics[str(table_name)] = result.statistics
+            if not result.success:
+                aggregate.success = False
+                aggregate.error = result.error
+        aggregate.statistics["tables_evaluated"] = len(aggregate.statistics)
+        aggregate.statistics["issue_count"] = aggregate.issue_count
+        return aggregate
+
     def _validate_icd(self, frame, code_column, version_column, table, result):
         invalid_code = invalid_version = missing_pairs = 0
         for position, (raw_code, raw_version) in enumerate(
