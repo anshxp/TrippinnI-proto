@@ -76,7 +76,24 @@ class PreprocessingIntegrityEvaluator:
                 metadata={"source_column_removed": True},
             )
 
-        comparable_rows = min(source_rows, processed_rows)
+        if source_rows != processed_rows:
+            result.statistics["row_level_comparison"] = {
+                "performed": False,
+                "reason": "Row counts differ; positional alignment cannot be assumed.",
+            }
+            result.statistics["identifier_integrity"] = {}
+            result.statistics["code_integrity"] = {}
+            result.statistics["missingness_comparison"] = {}
+            result.statistics["temporal_ordering"] = {}
+            result.statistics["flag_effectiveness"] = self._check_flag_effectiveness(
+                processed, table, result
+            )
+            result.statistics["issue_count"] = result.issue_count
+            result.statistics["status"] = "integrity_regressions_detected"
+            return result
+
+        result.statistics["row_level_comparison"] = {"performed": True}
+        comparable_rows = source_rows
         common = [column for column in source.columns if column in processed.columns]
         result.statistics["common_columns"] = len(common)
 
