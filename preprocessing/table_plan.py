@@ -48,7 +48,7 @@ def generate_table_plan(
         "foreign keys, timestamps, temporal ordering, repeated measurements and "
         "clinical meaning. Prefer flagging over deleting or overwriting. Do not "
         "select an action when evidence is insufficient. Actions requiring human "
-        "approval must remain marked as such. An empty actions list is valid.\n"
+        "approval must remain marked as such. Reassess prior actions and evaluation feedback each round; do not repeat actions unless the latest evidence justifies them. An empty actions list is valid only when stop=true.\n"
         "TABLE_PROFILE=" + json.dumps(profile, ensure_ascii=False, separators=(",", ":"), default=str) +
         "\nAVAILABLE_ACTIONS=" + json.dumps(catalog, ensure_ascii=False, separators=(",", ":"), default=str) +
         "\nCONTEXT_METADATA=" + json.dumps(context_metadata or {}, ensure_ascii=False, separators=(",", ":"), default=str) +
