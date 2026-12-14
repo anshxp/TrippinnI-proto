@@ -63,6 +63,16 @@ def test_detects_new_missingness_and_zero_yield_flags():
     assert zero_yield.metadata["flagged_rows"] == 0
 
 
+def test_identifier_comparison_preserves_significant_zeros_but_accepts_numeric_dtype_change():
+    source = pd.DataFrame({"subject_id": ["1", "001"]})
+    processed = pd.DataFrame({"subject_id": [1, 1]})
+
+    result = PreprocessingIntegrityEvaluator().evaluate(source, processed)
+
+    issue = next(i for i in result.issues if i.issue_type == "identifier_value_changed")
+    assert issue.original_value == 1
+
+
 def test_does_not_flag_valid_table():
     source = pd.DataFrame({
         "subject_id": [1, 2],
