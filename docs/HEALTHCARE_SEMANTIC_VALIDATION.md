@@ -16,3 +16,8 @@ quality.healthcare_semantic.HealthcareSemanticValidator adds narrow, determinist
 - ICD patterns are deliberately broad and must be checked against the exact MIMIC-IV release and codebook before being treated as exhaustive.
 
 All findings are observational and retain row indices and rule metadata.
+
+
+## Cross-table validation mode
+
+The existing CrossTableIntegrityDetector now exposes allow_fuzzy_matches. Set it to false for strict exact/canonical FK-to-PK validation. This is the appropriate mode when measuring source-data referential integrity: approximate string matches must not silently convert a malformed identifier into a valid relationship. The default remains true for backward compatibility with existing workflows; callers must opt into strict mode explicitly.
