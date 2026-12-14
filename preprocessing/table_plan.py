@@ -83,4 +83,8 @@ def generate_table_plan(
     result["stop_reason"] = str(result.get("stop_reason", ""))
     if not result["actions"] and not result["stop"]:
         raise ValueError("Planner must set stop=true when it proposes no actions.")
+    if result["stop"] and readiness == "needs_work":
+        raise ValueError("Planner cannot stop with readiness_status='needs_work'.")
+    if not result["stop"] and readiness in {"ideal", "blocked"}:
+        raise ValueError("Planner must stop when readiness_status is ideal or blocked.")
     return result
