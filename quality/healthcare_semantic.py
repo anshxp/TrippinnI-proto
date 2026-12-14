@@ -1,0 +1,107 @@
+"""Conservative healthcare semantic checks for common coded and temporal fields."""
+from __future__ import annotations
+
+import re
+from typing import Any
+
+import pandas as pd
+
+from models.detector_result import DetectorResult
+from models.issue import Issue
+
+
+class HealthcareSemanticValidator:
+    NAME = "HealthcareSemanticValidator"
+    ICD9_PATTERN = re.compile(r"^(?:[0-9]{3,5}|[VE][0-9]{3,4})$", re.IGNORECASE)
+    ICD10_PATTERN = re.compile(r"^[A-TV-Z][0-9][0-9A-Z][0-9A-Z]{0,4}$", re.IGNORECASE)
+
+    def validate(self, dataframe: pd.DataFrame, *, table: str = "dataset") -> DetectorResult:
+        result = DetectorResult(detector_name=self.NAME)
+        if not isinstance(dataframe, pd.DataFrame):
+            result.success = False
+            result.error = "dataframe must be a pandas DataFrame"
+            return result
+
+        result.statistics.update({"table": table, "rows_evaluated": len(dataframe)})
+        columns = {str(column).casefold(): column for column in dataframe.columns}
+        code_column = columns.get("icd_code") or columns.get("code")
+        version_column = columns.get("icd_version") or columns.get("code_version")
+
+        if code_column is not None and version_column is not None:
+            self._validate_icd(dataframe, code_column, version_column, table, result)
+
+        los_column = columns.get("los")
+        if los_column is not None:
+            values = pd.to_numeric(dataframe[los_column], errors="coerce")
+            invalid = values.notna() & (values < 0)
+            result.statistics["nonnegative_los"] = {
+                "column": str(los_column),
+                "evaluated_numeric_values": int(values.notna().sum()),
+                "negative_values": int(invalid.sum()),
+            }
+            for index in dataframe.index[invalid]:
+                self._add_issue(
+                    result, table, int(index), str(los_column),
+                    "negative_length_of_stay", "HIGH",
+                    dataframe.at[index, los_column], ">= 0",
+                    {"rule": "nonnegative_length_of_stay"},
+                )
+
+        result.statistics["issue_count"] = result.issue_count
+        result.statistics["status"] = "violations_detected" if result.issues else "no_violations_detected"
+        return result
+
+    def _validate_icd(self, frame, code_column, version_column, table, result):
+        invalid_code = invalid_version = missing_pairs = 0
+        for position, (raw_code, raw_version) in enumerate(
+            zip(frame[code_column].tolist(), frame[version_column].tolist())
+        ):
+            if pd.isna(raw_code) or not str(raw_code).strip() or pd.isna(raw_version):
+                missing_pairs += 1
+                continue
+            try:
+                version = int(float(str(raw_version).strip()))
+            except (TypeError, ValueError, OverflowError):
+                version = None
+            if version not in (9, 10):
+                invalid_version += 1
+                self._add_issue(
+                    result, table, int(frame.index[position]), str(version_column),
+                    "unsupported_icd_version", "HIGH", raw_version, "9 or 10",
+                    {"rule": "mimic_icd_version", "supported_versions": [9, 10]},
+                )
+                continue
+            code = str(raw_code).strip().upper().replace(".", "")
+            pattern = self.ICD9_PATTERN if version == 9 else self.ICD10_PATTERN
+            if not pattern.fullmatch(code):
+                invalid_code += 1
+                self._add_issue(
+                    result, table, int(frame.index[position]), str(code_column),
+                    "invalid_icd_code_format", "MEDIUM", raw_code,
+                    "valid lexical form for ICD-9 or ICD-10",
+                    {
+                        "rule": "mimic_icd_code_format",
+                        "icd_version": version,
+                        "normalized_for_validation": code,
+                        "note": "Format check only; code existence and clinical meaning are not verified.",
+                    },
+                )
+        result.statistics["icd_validation"] = {
+            "code_column": str(code_column),
+            "version_column": str(version_column),
+            "rows": len(frame),
+            "missing_code_or_version_pairs": missing_pairs,
+            "invalid_versions": invalid_version,
+            "invalid_code_formats": invalid_code,
+            "supported_versions": [9, 10],
+        }
+
+    @staticmethod
+    def _add_issue(result, table, row_index, column, issue_type, severity, original, expected, metadata):
+        result.add_issue(Issue(
+            table=table, row_index=row_index, column=column,
+            issue_type=issue_type, severity=severity,
+            detector=HealthcareSemanticValidator.NAME,
+            original_value=original, expected_value=expected,
+            confidence=1.0, metadata=metadata,
+        ))
