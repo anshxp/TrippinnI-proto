@@ -105,3 +105,38 @@ def test_reports_iqr_isolation_overlap_as_agreement_not_accuracy():
     assert overlap["jaccard"] == 0.5
     assert overlap["isolation_subset_of_iqr"] is True
     assert "not evidence of accuracy" in overlap["interpretation"]
+
+
+def test_preexisting_temporal_violation_is_baseline_not_a_new_regression():
+    source = pd.DataFrame({
+        "intime": ["2025-01-02"],
+        "outtime": ["2025-01-01"],
+    })
+    processed = source.copy()
+
+    result = PreprocessingIntegrityEvaluator().evaluate(source, processed)
+
+    assert not any(i.issue_type == "temporal_order_violation" for i in result.issues)
+    stats = result.statistics["temporal_ordering"]["intime->outtime"]
+    assert stats["source_violations"] == 1
+    assert stats["processed_violations"] == 1
+    assert stats["newly_introduced_violations"] == 0
+
+
+def test_reports_temporal_regression_even_when_total_violation_count_is_unchanged():
+    source = pd.DataFrame({
+        "intime": ["2025-01-02", "2025-01-01"],
+        "outtime": ["2025-01-01", "2025-01-02"],
+    })
+    processed = pd.DataFrame({
+        "intime": ["2025-01-01", "2025-01-02"],
+        "outtime": ["2025-01-02", "2025-01-01"],
+    })
+
+    result = PreprocessingIntegrityEvaluator().evaluate(source, processed)
+
+    issue = next(i for i in result.issues if i.issue_type == "temporal_order_violation")
+    assert issue.metadata["source_violations"] == 1
+    assert issue.metadata["processed_violations"] == 1
+    assert issue.metadata["newly_introduced_violations"] == 1
+    assert issue.metadata["resolved_violations"] == 1
