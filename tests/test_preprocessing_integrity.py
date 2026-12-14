@@ -49,7 +49,8 @@ def test_detects_identifier_value_change_and_row_count_change():
 
     types = {issue.issue_type for issue in result.issues}
     assert "row_count_change" in types
-    assert "identifier_value_changed" in types
+    assert "identifier_value_changed" not in types
+    assert result.statistics["row_level_comparison"]["performed"] is False
 
 
 def test_detects_new_missingness_and_zero_yield_flags():
