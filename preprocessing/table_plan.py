@@ -1,4 +1,4 @@
-"""Generate one structured, allow-listed preprocessing plan per table."""
+"""Generate structured, allow-listed incremental preprocessing plans."""
 from __future__ import annotations
 
 import json
@@ -16,7 +16,7 @@ def generate_table_plan(
     validation_feedback: str | None = None,
     context_metadata: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Ask the hosted model for one table-level plan in a single request.
+    """Ask the hosted model for the next incremental table-level plan in one request.
 
     The prompt contains aggregate profile metadata and action schemas only.
     No patient-level rows or clinical notes are included.
