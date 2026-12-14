@@ -72,6 +72,8 @@ def run_langgraph_dataset_workflow(
             "max_files": max_files,
             "max_plan_retries": 1,
             "max_correction_attempts": 0,
+        "table_iteration": 0,
+        "iteration_history": [],
             "profile_max_rows": config.PROFILE_MAX_ROWS,
             "remaining_tables": sorted(files),
             "selected_tables": [],
@@ -319,7 +321,7 @@ def run_langgraph_dataset_workflow(
         frame = read_prefix(processed, config.PROFILE_MAX_ROWS)
         after = _profile_prefix(table, frame, "after_preprocessing")
         del frame
-        path = profile_dir / f"{table}_after_profile_20k.json"
+        path = profile_dir / f"{table}_after_profile_iteration_{int(state.get('table_iteration', 0)):02d}.json"
         _write_json(path, after)
         return {"post_profile": after, "post_profile_path": str(path)}
 
@@ -413,12 +415,21 @@ def run_langgraph_dataset_workflow(
                 "row_limit": config.PROFILE_MAX_ROWS,
             }
 
-        dq_path = audit_dir / f"{table}_data_quality_evaluation.json"
+        dq_path = audit_dir / f"{table}_iteration_{int(state.get('table_iteration', 0)):02d}_data_quality_evaluation.json"
         data_quality["report_path"] = str(dq_path)
         _write_json(dq_path, data_quality)
         evaluation["data_quality"] = data_quality
 
-        return {"evaluation_result": evaluation}
+        history = list(state.get("iteration_history", []))
+        history.append({
+            "iteration": int(state.get("table_iteration", 0)),
+            "execution_status": execution.get("status", "unknown"),
+            "plan_action_count": len((state.get("preprocessing_plan") or {}).get("actions", [])),
+            "profile_path": state.get("post_profile_path", ""),
+            "evaluation_path": str(dq_path),
+            "data_quality_status": (evaluation.get("data_quality") or {}).get("status", "unknown"),
+        })
+        return {"evaluation_result": evaluation, "iteration_history": history}
 
     def write_audit(state):
         table = state["current_table"]
@@ -545,10 +556,11 @@ def run_langgraph_dataset_workflow(
         "graph_nodes": list(handlers),
         "graph_visualization": str(graph_visualization),
         "note": (
-            "LangGraph orchestrates dataset/table decisions, validation routing, execution, evaluation and checkpoints. "
-            "One hosted LLM plan is generated per table (bounded correction retry only); the same validated plan is "
-            "applied locally to each chunk. No LLM calls occur in the chunk loop. Profiling/preprocessing is capped "
-            "at the first configured 20,000 rows. Source files are never overwritten."
+            "LangGraph orchestrates dataset/table decisions and a bounded per-table LLM feedback loop: profile, plan, "
+            "validate, execute, re-profile, evaluate, then ask the LLM to stop or propose the next incremental round. "
+            "Each validated round is applied locally to chunks; no LLM calls occur in the chunk loop. Iterations are "
+            "bounded by PREPROCESSING_MAX_ITERATIONS. Profiling/preprocessing is capped at the configured row prefix. "
+            "Original source files are never overwritten."
         ),
     }
     report_path = guidance_dir / "runs" / f"sequential_run_{run_id}.json"
