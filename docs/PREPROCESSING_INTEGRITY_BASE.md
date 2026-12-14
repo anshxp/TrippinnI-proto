@@ -21,3 +21,8 @@
 - Results are sample-scoped when called on the configured 20,000-row prefix.
 
 This module is not yet wired into the LangGraph runner. Integration should be a separate step after this base is tested.
+
+
+## Detector agreement
+
+When Boolean IQR and Isolation Forest flag columns are present, the evaluator also reports intersection, union, Jaccard agreement, and whether one flag set is a subset of the other. These are descriptive agreement statistics only. Agreement does not establish anomaly-detection accuracy without adjudicated labels or another defensible reference.
