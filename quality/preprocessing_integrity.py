@@ -59,9 +59,14 @@ class PreprocessingIntegrityEvaluator:
 
         if source_rows != processed_rows:
             self._issue(
-                result, table, "row_count_change", "CRITICAL",
+                result, table, "row_count_change", "HIGH",
                 original=source_rows, expected=source_rows,
-                metadata={"processed_rows": processed_rows, "delta": processed_rows - source_rows},
+                metadata={
+                    "processed_rows": processed_rows,
+                    "delta": processed_rows - source_rows,
+                    "requires_plan_review": True,
+                    "note": "A row-count change may be intentional (for example, approved deduplication); verify against the validated plan.",
+                },
             )
 
         source_columns, processed_columns = set(source.columns), set(processed.columns)
@@ -70,11 +75,34 @@ class PreprocessingIntegrityEvaluator:
         result.statistics["removed_columns"] = removed
         result.statistics["added_columns"] = added
         for column in removed:
-            self._issue(
-                result, table, "column_removed", "HIGH", column=column,
-                original=column, expected="source column retained unless explicitly approved",
-                metadata={"source_column_removed": True},
+            name = str(column).casefold()
+            protected_identifier = self._looks_like_identifier(name)
+            protected_code = self._looks_like_code(name)
+            protected_temporal = (
+                any(token in name for token in ("time", "date", "datetime"))
+                or name in {"dob", "dod"}
             )
+            if protected_identifier or protected_code or protected_temporal:
+                severity = "CRITICAL" if protected_identifier or protected_code else "HIGH"
+                self._issue(
+                    result, table, "protected_column_removed", severity, column=column,
+                    original=column, expected="protected identifier/code/temporal field retained",
+                    metadata={
+                        "source_column_removed": True,
+                        "protected_identifier": protected_identifier,
+                        "protected_code": protected_code,
+                        "protected_temporal": protected_temporal,
+                    },
+                )
+            else:
+                self._issue(
+                    result, table, "column_removed", "LOW", column=column,
+                    original=column, expected="review against validated preprocessing plan",
+                    metadata={
+                        "source_column_removed": True,
+                        "requires_plan_review": True,
+                    },
+                )
 
         if source_rows != processed_rows:
             result.statistics["row_level_comparison"] = {
