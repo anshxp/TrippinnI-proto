@@ -32,4 +32,5 @@ jobs:
           python -m unittest discover -s tests -p 'test_boolean_and_run_archive.py' -v
           python -m unittest discover -s tests -p 'test_preprocessing_integrity.py' -v
           python -m unittest discover -s tests -p 'test_healthcare_semantic.py' -v
+          python -m unittest discover -s tests -p 'test_healthcare_quality_score.py' -v
           python -m unittest discover -s tests -p 'test_cross_table_integrity.py' -v
