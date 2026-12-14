@@ -29,7 +29,7 @@ def _route_after_selection(state: WorkflowState) -> str:
 
 def _route_after_validation(state: WorkflowState) -> str:
     plan = state.get("preprocessing_plan") or {}
-    if plan.get("stop") is True or not plan.get("actions"):
+    if plan.get("planner_error"):
         return "write_audit"
     valid = (state.get("plan_validation") or {}).get("valid") is True
     if valid:
@@ -46,6 +46,9 @@ def _route_after_approval(state: WorkflowState) -> str:
 def _route_after_evaluation(state: WorkflowState) -> str:
     execution = state.get("execution_result") or {}
     if execution.get("status") != "completed":
+        return "write_audit"
+    plan = state.get("preprocessing_plan") or {}
+    if plan.get("stop") is True or not plan.get("actions"):
         return "write_audit"
     iteration = int(state.get("table_iteration", 0))
     maximum = int(state.get("max_table_iterations", 1))
