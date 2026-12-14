@@ -49,3 +49,18 @@ def test_semantic_validator_supports_multi_table_quality_detector_interface():
 
     assert result.statistics["tables_evaluated"] == 2
     assert result.issue_count == 2
+
+
+def test_missing_code_and_version_are_counted_separately_and_fractional_version_rejected():
+    frame = pd.DataFrame({
+        "icd_code": ["25000", None, "A123"],
+        "icd_version": [9.5, 10, None],
+    })
+
+    result = HealthcareSemanticValidator().validate(frame)
+    stats = result.statistics["icd_validation"]
+
+    assert stats["invalid_versions"] == 1
+    assert stats["missing_code_count"] == 1
+    assert stats["missing_version_count"] == 1
+    assert stats["missing_both_count"] == 0
