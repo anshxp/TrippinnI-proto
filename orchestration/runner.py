@@ -168,10 +168,23 @@ def run_langgraph_dataset_workflow(
         frame = read_prefix(working_path, config.PROFILE_MAX_ROWS)
         attempt = int(state.get("plan_attempts", 0)) + 1
         previous_validation = state.get("plan_validation") or {}
-        previous_evaluation = state.get("evaluation_result") or {}
+        evaluation = state.get("evaluation_result") or {}
+        dq = evaluation.get("data_quality") or {}
+        integrity = dq.get("integrity") or {}
+        evaluation_feedback = {
+            "execution_status": evaluation.get("execution_status"),
+            "rows_before": evaluation.get("rows_before"),
+            "rows_after": evaluation.get("rows_after"),
+            "column_count_before": evaluation.get("column_count_before"),
+            "column_count_after": evaluation.get("column_count_after"),
+            "integrity_issue_count": integrity.get("issue_count"),
+            "integrity_summary": integrity.get("summary"),
+            "semantic_issue_count_delta": dq.get("semantic_issue_count_delta", {}),
+            "data_quality_status": dq.get("status", "unknown"),
+        }
         feedback = json.dumps({
             "validation_errors": previous_validation.get("errors", []),
-            "previous_evaluation": previous_evaluation,
+            "previous_evaluation_summary": evaluation_feedback,
             "iteration": int(state.get("table_iteration", 0)),
             "max_iterations": int(config.PREPROCESSING_MAX_ITERATIONS),
             "previous_actions": (state.get("preprocessing_plan") or {}).get("actions", []),
