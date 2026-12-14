@@ -294,6 +294,30 @@ class PreprocessingIntegrityEvaluator:
                         "note": "A zero-yield flag is not necessarily a defect; inspect calibration and detector assumptions.",
                     },
                 )
+        # Compare IQR and Isolation Forest flags descriptively. This measures
+        # agreement only; it does not establish detector accuracy or truth.
+        iqr_columns = [c for c in candidates if "iqr" in str(c).casefold()]
+        isolation_columns = [c for c in candidates if "isolation" in str(c).casefold()]
+        overlaps = {}
+        for iqr_column in iqr_columns:
+            for isolation_column in isolation_columns:
+                iqr_mask = frame[iqr_column].fillna(False).astype(bool)
+                isolation_mask = frame[isolation_column].fillna(False).astype(bool)
+                intersection = int((iqr_mask & isolation_mask).sum())
+                union = int((iqr_mask | isolation_mask).sum())
+                isolation_count = int(isolation_mask.sum())
+                overlaps[f"{iqr_column}|{isolation_column}"] = {
+                    "iqr_flagged": int(iqr_mask.sum()),
+                    "isolation_flagged": isolation_count,
+                    "intersection": intersection,
+                    "union": union,
+                    "jaccard": round(intersection / union, 6) if union else 1.0,
+                    "isolation_subset_of_iqr": bool(
+                        (isolation_mask & ~iqr_mask).sum() == 0
+                    ),
+                    "interpretation": "agreement statistic only; not evidence of accuracy",
+                }
+        stats["detector_overlap"] = overlaps
         return stats
 
     @staticmethod
