@@ -41,7 +41,7 @@ def test_detects_identifier_dtype_drift_without_value_change():
     assert issue.metadata["mismatched_values"] == 0
 
 
-def test_detects_identifier_value_change_and_row_count_change():
+def test_skips_positional_identifier_comparison_when_row_count_changes():
     source = pd.DataFrame({"subject_id": [1, 2, 3]})
     processed = pd.DataFrame({"subject_id": [1, 99]})
 
