@@ -197,7 +197,10 @@ def run_langgraph_dataset_workflow(
                     "the preprocessing-planning interface; using a safe no-op plan."
                 ),
                 "stop": True,
+                "readiness_status": "blocked",
+                "stop_reason": "planner_interface_unavailable",
                 "planner_status": "unsupported_provider_interface",
+                "planner_error": "The configured provider does not expose generate_json for preprocessing planning.",
             }
         else:
             try:
