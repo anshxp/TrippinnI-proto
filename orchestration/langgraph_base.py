@@ -31,6 +31,10 @@ def _route_after_validation(state: WorkflowState) -> str:
     plan = state.get("preprocessing_plan") or {}
     if plan.get("planner_error"):
         return "write_audit"
+    if plan.get("stop") is True and not plan.get("actions"):
+        execution = state.get("execution_result") or {}
+        if execution.get("status") == "completed":
+            return "write_audit"
     valid = (state.get("plan_validation") or {}).get("valid") is True
     if valid:
         return "approve_plan"
