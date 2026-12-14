@@ -87,3 +87,21 @@ def test_does_not_flag_valid_table():
 
     assert result.issue_count == 0
     assert result.statistics["status"] == "no_regressions_detected"
+
+
+def test_reports_iqr_isolation_overlap_as_agreement_not_accuracy():
+    frame = pd.DataFrame({
+        "iqr_outlier_flag": [True, True, False, False],
+        "isolation_forest_flag": [True, False, False, False],
+    })
+
+    result = PreprocessingIntegrityEvaluator().evaluate(frame.copy(), frame.copy())
+
+    overlap = result.statistics["flag_effectiveness"]["detector_overlap"][
+        "iqr_outlier_flag|isolation_forest_flag"
+    ]
+    assert overlap["intersection"] == 1
+    assert overlap["union"] == 2
+    assert overlap["jaccard"] == 0.5
+    assert overlap["isolation_subset_of_iqr"] is True
+    assert "not evidence of accuracy" in overlap["interpretation"]
