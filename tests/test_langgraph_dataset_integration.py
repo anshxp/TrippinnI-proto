@@ -122,7 +122,7 @@ class LangGraphDatasetIntegrationTests(unittest.TestCase):
             self.assertEqual(len(item["iteration_history"]), 1)
             self.assertEqual(len(pipeline.provider.plan_prompts), 2)
             self.assertIn("value__iqr_outlier_flag", pipeline.provider.plan_prompts[1])
-            self.assertIn("previous_evaluation", pipeline.provider.plan_prompts[1])
+            self.assertIn("previous_evaluation_summary", pipeline.provider.plan_prompts[1])
 
             processed = pd.read_csv(item["processed_file"])
             self.assertIn("value__iqr_outlier_flag", processed.columns)
