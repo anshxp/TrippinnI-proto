@@ -77,17 +77,31 @@ class HealthcareSemanticValidator:
         return aggregate
 
     def _validate_icd(self, frame, code_column, version_column, table, result):
-        invalid_code = invalid_version = missing_pairs = 0
+        invalid_code = invalid_version = 0
+        missing_code = missing_version = missing_both = 0
+
         for position, (raw_code, raw_version) in enumerate(
             zip(frame[code_column].tolist(), frame[version_column].tolist())
         ):
-            if pd.isna(raw_code) or not str(raw_code).strip() or pd.isna(raw_version):
-                missing_pairs += 1
+            code_missing = pd.isna(raw_code) or not str(raw_code).strip()
+            version_missing = pd.isna(raw_version) or not str(raw_version).strip()
+
+            if code_missing:
+                missing_code += 1
+            if version_missing:
+                missing_version += 1
+            if code_missing and version_missing:
+                missing_both += 1
+
+            if version_missing:
                 continue
+
             try:
-                version = int(float(str(raw_version).strip()))
+                numeric_version = float(str(raw_version).strip())
+                version = int(numeric_version) if numeric_version.is_integer() else None
             except (TypeError, ValueError, OverflowError):
                 version = None
+
             if version not in (9, 10):
                 invalid_version += 1
                 self._add_issue(
@@ -96,6 +110,10 @@ class HealthcareSemanticValidator:
                     {"rule": "mimic_icd_version", "supported_versions": [9, 10]},
                 )
                 continue
+
+            if code_missing:
+                continue
+
             code = str(raw_code).strip().upper().replace(".", "")
             pattern = self.ICD9_PATTERN if version == 9 else self.ICD10_PATTERN
             if not pattern.fullmatch(code):
@@ -111,11 +129,20 @@ class HealthcareSemanticValidator:
                         "note": "Format check only; code existence and clinical meaning are not verified.",
                     },
                 )
+
         result.statistics["icd_validation"] = {
             "code_column": str(code_column),
             "version_column": str(version_column),
             "rows": len(frame),
-            "missing_code_or_version_pairs": missing_pairs,
+            "missing_code_count": missing_code,
+            "missing_version_count": missing_version,
+            "missing_both_count": missing_both,
+            "missing_code_or_version_pairs": sum(
+                1 for code, version in zip(
+                    frame[code_column].tolist(), frame[version_column].tolist()
+                )
+                if pd.isna(code) or not str(code).strip() or pd.isna(version) or not str(version).strip()
+            ),
             "invalid_versions": invalid_version,
             "invalid_code_formats": invalid_code,
             "supported_versions": [9, 10],
