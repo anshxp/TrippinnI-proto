@@ -138,11 +138,14 @@ class PreprocessingIntegrityEvaluator:
             after = processed[column].iloc[:comparable_rows]
             before_missing = int(before.isna().sum())
             after_missing = int(after.isna().sum())
-            introduced = max(after_missing - before_missing, 0)
+            introduced = int((after.isna() & ~before.isna()).sum())
+            resolved = int((before.isna() & ~after.isna()).sum())
             missingness[column] = {
                 "source_missing": before_missing,
                 "processed_missing": after_missing,
-                "newly_missing_net": introduced,
+                "newly_missing": introduced,
+                "resolved_missing": resolved,
+                "net_missing_change": after_missing - before_missing,
             }
             if introduced:
                 self._issue(
@@ -150,13 +153,15 @@ class PreprocessingIntegrityEvaluator:
                     original=before_missing, expected=before_missing,
                     metadata={
                         "processed_missing": after_missing,
-                        "newly_missing_net": introduced,
+                        "newly_missing": introduced,
+                        "resolved_missing": resolved,
+                        "net_missing_change": after_missing - before_missing,
                         "comparison_rows": comparable_rows,
                     },
                 )
         result.statistics["missingness_comparison"] = missingness
 
-        temporal = self._check_temporal_pairs(processed, common, table, result)
+        temporal = self._check_temporal_pairs(source, processed, common, table, result)
         result.statistics["temporal_ordering"] = temporal
         flag_stats = self._check_flag_effectiveness(processed, table, result)
         result.statistics["flag_effectiveness"] = flag_stats
@@ -234,7 +239,12 @@ class PreprocessingIntegrityEvaluator:
         return losses
 
     def _check_temporal_pairs(
-        self, frame: pd.DataFrame, common: list[str], table: str, result: DetectorResult
+        self,
+        source: pd.DataFrame,
+        processed: pd.DataFrame,
+        common: list[str],
+        table: str,
+        result: DetectorResult,
     ) -> dict[str, Any]:
         stats: dict[str, Any] = {}
         columns = {str(c).casefold(): c for c in common}
@@ -242,24 +252,40 @@ class PreprocessingIntegrityEvaluator:
             if start_name not in columns or end_name not in columns:
                 continue
             start_col, end_col = columns[start_name], columns[end_name]
-            start = pd.to_datetime(frame[start_col], errors="coerce", utc=True)
-            end = pd.to_datetime(frame[end_col], errors="coerce", utc=True)
-            comparable = start.notna() & end.notna()
-            violations = int((end[comparable] < start[comparable]).sum())
+            before_start = pd.to_datetime(source[start_col], errors="coerce", utc=True)
+            before_end = pd.to_datetime(source[end_col], errors="coerce", utc=True)
+            after_start = pd.to_datetime(processed[start_col], errors="coerce", utc=True)
+            after_end = pd.to_datetime(processed[end_col], errors="coerce", utc=True)
+
+            before_comparable = before_start.notna() & before_end.notna()
+            after_comparable = after_start.notna() & after_end.notna()
+            before_bad = before_comparable & (before_end < before_start)
+            after_bad = after_comparable & (after_end < after_start)
+            newly_introduced = int((after_bad & ~before_bad).sum())
+            resolved = int((before_bad & ~after_bad).sum())
+            before_count = int(before_bad.sum())
+            after_count = int(after_bad.sum())
+
             stats[f"{start_col}->{end_col}"] = {
-                "comparable_rows": int(comparable.sum()),
-                "ordering_violations": violations,
+                "source_comparable_rows": int(before_comparable.sum()),
+                "processed_comparable_rows": int(after_comparable.sum()),
+                "source_violations": before_count,
+                "processed_violations": after_count,
+                "newly_introduced_violations": newly_introduced,
+                "resolved_violations": resolved,
             }
-            if violations:
+            if newly_introduced:
                 self._issue(
                     result, table, "temporal_order_violation", "HIGH",
                     column=f"{start_col},{end_col}",
-                    original=violations, expected=0,
+                    original=newly_introduced, expected=0,
                     metadata={
                         "start_column": str(start_col),
                         "end_column": str(end_col),
-                        "violating_rows": violations,
-                        "comparable_rows": int(comparable.sum()),
+                        "source_violations": before_count,
+                        "processed_violations": after_count,
+                        "newly_introduced_violations": newly_introduced,
+                        "resolved_violations": resolved,
                         "rule": "end_timestamp_not_before_start_timestamp",
                     },
                 )
