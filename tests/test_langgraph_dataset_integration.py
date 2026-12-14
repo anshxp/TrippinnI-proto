@@ -65,6 +65,13 @@ class LangGraphDatasetIntegrationTests(unittest.TestCase):
                 report = json.loads(execution_report.read_text(encoding="utf-8"))
                 self.assertEqual(report["llm_calls_during_chunk_execution"], 0)
                 self.assertEqual(report["plan_action_count"], 0)
+                evaluation = result["files"][table]["evaluation"]["data_quality"]
+                self.assertEqual(evaluation["status"], "completed")
+                dq_report = Path(evaluation["report_path"])
+                self.assertTrue(dq_report.is_file())
+                dq_payload = json.loads(dq_report.read_text(encoding="utf-8"))
+                self.assertEqual(dq_payload["status"], "completed")
+                self.assertEqual(dq_payload["integrity"]["issue_count"], 0)
 
 
 if __name__ == "__main__":
