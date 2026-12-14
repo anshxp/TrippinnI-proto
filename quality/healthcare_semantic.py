@@ -13,7 +13,7 @@ from models.issue import Issue
 class HealthcareSemanticValidator:
     NAME = "HealthcareSemanticValidator"
     ICD9_PATTERN = re.compile(r"^(?:[0-9]{3,5}|[VE][0-9]{3,4})$", re.IGNORECASE)
-    ICD10_PATTERN = re.compile(r"^[A-TV-Z][0-9][0-9A-Z][0-9A-Z]{0,4}$", re.IGNORECASE)
+    ICD10_PATTERN = re.compile(r"^[A-Z][0-9][0-9A-Z][0-9A-Z]{0,4}$", re.IGNORECASE)
 
     def validate(self, dataframe: pd.DataFrame, *, table: str = "dataset") -> DetectorResult:
         result = DetectorResult(detector_name=self.NAME)
