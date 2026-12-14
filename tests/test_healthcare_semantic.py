@@ -5,8 +5,8 @@ from quality.healthcare_semantic import HealthcareSemanticValidator
 
 def test_accepts_mimic_style_icd9_and_icd10_codes():
     frame = pd.DataFrame({
-        "icd_code": ["25000", "V4581", "E119", "A123", "S52501A"],
-        "icd_version": [9, 9, 10, 10, 10],
+        "icd_code": ["25000", "V4581", "E119", "A123", "S52501A", "U07.1"],
+        "icd_version": [9, 9, 10, 10, 10, 10],
     })
     result = HealthcareSemanticValidator().validate(frame, table="d_icd_diagnoses")
     assert result.issue_count == 0
