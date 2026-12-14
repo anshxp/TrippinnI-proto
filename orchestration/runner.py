@@ -28,7 +28,7 @@ def run_langgraph_dataset_workflow(
     pipeline=None,
     max_files: int = 5,
 ) -> dict[str, Any]:
-    """Run sequential table selection and one validated preprocessing plan per table."""
+    """Run sequential table selection and bounded iterative preprocessing per table."""
     from llm_guided.dataset_runner import (
         _compact_completed_profile,
         _compact_initial_profile,
@@ -72,9 +72,7 @@ def run_langgraph_dataset_workflow(
             "max_files": max_files,
             "max_plan_retries": 1,
             "max_correction_attempts": 0,
-        "max_table_iterations": max(1, int(config.PREPROCESSING_MAX_ITERATIONS)),
-        "table_iteration": 0,
-        "iteration_history": [],
+            "max_table_iterations": max(1, int(config.PREPROCESSING_MAX_ITERATIONS)),
             "profile_max_rows": config.PROFILE_MAX_ROWS,
             "remaining_tables": sorted(files),
             "selected_tables": [],
@@ -130,6 +128,7 @@ def run_langgraph_dataset_workflow(
         return {
             "current_table": table,
             "current_source_path": str(source),
+            "current_working_path": str(source),
             "selection_rationale": str(decision.get("rationale", "")),
             "selection_provider": decision.get("provider"),
             "selection_model": decision.get("model"),
@@ -156,18 +155,27 @@ def run_langgraph_dataset_workflow(
         del frame
         return {
             "current_table_profile": planning_profile,
+            "current_working_path": state["current_source_path"],
+            "table_iteration": 0,
+            "iteration_history": [],
             "before_profile": before,
             "before_profile_path": str(profile_path),
         }
 
     def plan_table(state):
         table = state["current_table"]
-        frame = read_prefix(state["current_source_path"], config.PROFILE_MAX_ROWS)
+        working_path = state.get("current_working_path") or state["current_source_path"]
+        frame = read_prefix(working_path, config.PROFILE_MAX_ROWS)
         attempt = int(state.get("plan_attempts", 0)) + 1
-        feedback = ""
         previous_validation = state.get("plan_validation") or {}
-        if previous_validation.get("errors"):
-            feedback = json.dumps(previous_validation["errors"], ensure_ascii=False, default=str)
+        previous_evaluation = state.get("evaluation_result") or {}
+        feedback = json.dumps({
+            "validation_errors": previous_validation.get("errors", []),
+            "previous_evaluation": previous_evaluation,
+            "iteration": int(state.get("table_iteration", 0)),
+            "max_iterations": int(config.PREPROCESSING_MAX_ITERATIONS),
+            "previous_actions": (state.get("preprocessing_plan") or {}).get("actions", []),
+        }, ensure_ascii=False, default=str)
         if not callable(getattr(action_provider, "generate_json", None)):
             plan = {
                 "actions": [],
@@ -184,11 +192,14 @@ def run_langgraph_dataset_workflow(
                     action_provider,
                     profile_dataframe(frame),
                     specs,
-                    max_actions=max(1, int(config.PREPROCESSING_MAX_ITERATIONS)),
+                    max_actions=3,
                     validation_feedback=feedback,
                     context_metadata={
                         "target_table": table,
                         "global_schema_map": state.get("global_schema_map", {}),
+                        "iteration": int(state.get("table_iteration", 0)) + 1,
+                        "max_iterations": int(config.PREPROCESSING_MAX_ITERATIONS),
+                        "instruction": "Assess the CURRENT dataset after previous rounds. Stop only when satisfactory for the objective or no safe justified action remains; otherwise propose the next incremental actions.",
                     },
                 )
             except Exception as exc:
@@ -199,8 +210,13 @@ def run_langgraph_dataset_workflow(
                     "planner_error": f"{type(exc).__name__}: {exc}",
                 }
         del frame
+        if not plan.get("actions"):
+            plan["stop"] = True
+            plan.setdefault("readiness_status", "blocked" if plan.get("planner_error") else "not_assessed")
+            plan.setdefault("stop_reason", "planner_error" if plan.get("planner_error") else "no_further_actions")
         plan.update({
             "table": table,
+            "iteration": int(state.get("table_iteration", 0)) + 1,
             "planner_provider": getattr(action_provider, "last_provider", None),
             "planner_model": getattr(action_provider, "last_model", None),
             "plan_attempt": attempt,
@@ -212,7 +228,7 @@ def run_langgraph_dataset_workflow(
 
     def validate_plan(state):
         table = state["current_table"]
-        frame = read_prefix(state["current_source_path"], config.PROFILE_MAX_ROWS)
+        frame = read_prefix(state.get("current_working_path") or state["current_source_path"], config.PROFILE_MAX_ROWS)
         plan = state.get("preprocessing_plan") or {}
         if plan.get("planner_error"):
             result = {
@@ -295,13 +311,13 @@ def run_langgraph_dataset_workflow(
         table = state["current_table"]
         try:
             result = run_csv_with_plan(
-                state["current_source_path"],
+                state.get("current_working_path") or state["current_source_path"],
                 plan=state.get("preprocessing_plan") or {"actions": []},
-                output_dir=processing_dir / table,
+                output_dir=processing_dir / table / f"iteration_{int(state.get('table_iteration', 0)) + 1:02d}",
                 chunksize=config.PREPROCESSING_CHUNK_SIZE,
                 max_rows=config.PROFILE_MAX_ROWS,
                 archive_dir=processing_dir / table / "archive",
-                run_id=run_id + "_" + table,
+                run_id=run_id + "_" + table + f"_iteration_{int(state.get('table_iteration', 0)) + 1}",
                 approved=state.get("approval_status") == "approved",
             )
         except Exception as exc:
@@ -312,13 +328,17 @@ def run_langgraph_dataset_workflow(
                 "chunks_processed": 0,
                 "failed_chunks": 0,
             }
-        print(f"[LANGGRAPH] {table}: deterministic chunk execution {result.get('status')}; LLM calls in chunk loop=0", flush=True)
-        return {"execution_result": result}
+        next_iteration = int(state.get("table_iteration", 0)) + (1 if result.get("status") == "completed" else 0)
+        print(f"[LANGGRAPH] {table}: iteration={next_iteration} deterministic chunk execution {result.get('status')}; LLM calls in chunk loop=0", flush=True)
+        update = {"execution_result": result, "table_iteration": next_iteration}
+        if result.get("status") == "completed" and result.get("output_file"):
+            update["current_working_path"] = result["output_file"]
+        return update
 
     def profile_after(state):
         table = state["current_table"]
         result = state.get("execution_result") or {}
-        processed = result.get("output_file")
+        processed = result.get("output_file") or state.get("current_working_path")
         if not processed or not Path(processed).is_file():
             return {"post_profile": {}, "post_profile_path": ""}
         frame = read_prefix(processed, config.PROFILE_MAX_ROWS)
@@ -345,7 +365,9 @@ def run_langgraph_dataset_workflow(
                 == (after.get("dataset") or {}).get("source_rows_inspected")
             ),
             "correction_required": False,
-            "note": "Structural post-profile recorded. Clinical validity and statistical imputation quality require separate task-specific evaluation.",
+            "iteration": int(state.get("table_iteration", 0)),
+            "max_iterations": int(config.PREPROCESSING_MAX_ITERATIONS),
+            "note": "The LLM reviews the latest profile and evaluation before deciding whether another bounded refinement round is justified. Clinical validity and statistical imputation quality require separate task-specific evaluation.",
         }
 
         processed_path = execution.get("output_file")
@@ -460,6 +482,10 @@ def run_langgraph_dataset_workflow(
             "failed_chunks": execution.get("failed_chunks", 0),
             "evaluation": state.get("evaluation_result", {}),
             "plan_action_count": len((state.get("preprocessing_plan") or {}).get("actions", [])),
+            "table_iterations": int(state.get("table_iteration", 0)),
+            "iteration_history": state.get("iteration_history", []),
+            "readiness_status": (state.get("preprocessing_plan") or {}).get("readiness_status", "not_assessed"),
+            "stop_reason": (state.get("preprocessing_plan") or {}).get("stop_reason", "max_iterations_or_execution_stop"),
             "llm_calls_during_chunk_execution": 0,
         }
         table_audit = audit_dir / f"{table}_audit.json"
