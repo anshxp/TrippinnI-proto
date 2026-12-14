@@ -473,7 +473,10 @@ def run_langgraph_dataset_workflow(
         table = state["current_table"]
         execution = state.get("execution_result") or {}
         status = execution.get("status", "not_executed")
-        if state.get("approval_required") and state.get("approval_status") != "approved":
+        current_plan = state.get("preprocessing_plan") or {}
+        if current_plan.get("planner_error"):
+            status = "failed"
+        elif state.get("approval_required") and state.get("approval_status") != "approved":
             status = "approval_required"
         elif not (state.get("plan_validation") or {}).get("valid", False):
             status = "failed"
@@ -498,7 +501,10 @@ def run_langgraph_dataset_workflow(
             "table_iterations": int(state.get("table_iteration", 0)),
             "iteration_history": state.get("iteration_history", []),
             "readiness_status": (state.get("preprocessing_plan") or {}).get("readiness_status", "not_assessed"),
-            "stop_reason": (state.get("preprocessing_plan") or {}).get("stop_reason", "max_iterations_or_execution_stop"),
+            "stop_reason": (
+                current_plan.get("stop_reason")
+                or ("max_iterations_reached" if int(state.get("table_iteration", 0)) >= int(config.PREPROCESSING_MAX_ITERATIONS) and current_plan.get("stop") is not True else "llm_converged_or_execution_stopped")
+            ),
             "llm_calls_during_chunk_execution": 0,
         }
         table_audit = audit_dir / f"{table}_audit.json"
