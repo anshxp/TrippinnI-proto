@@ -1,0 +1,288 @@
+"""Deterministic before/after integrity evaluation for preprocessing outputs.
+
+This module is deliberately observational: it reports integrity regressions and
+does not modify, impute, delete, or coerce values in either input DataFrame.
+
+Row-level comparisons assume that source and processed frames represent the
+same records in the same order. For chunked workflows, callers should evaluate
+the same bounded prefix and preserve row order.
+"""
+from __future__ import annotations
+
+from typing import Any, Iterable
+
+import pandas as pd
+
+from models.detector_result import DetectorResult
+from models.issue import Issue
+
+
+class PreprocessingIntegrityEvaluator:
+    """Compare source and processed tables for high-impact integrity regressions."""
+
+    NAME = "PreprocessingIntegrityEvaluator"
+
+    TEMPORAL_PAIRS = (
+        ("admittime", "dischtime"),
+        ("intime", "outtime"),
+        ("starttime", "endtime"),
+        ("start_time", "end_time"),
+        ("start_date", "end_date"),
+        ("event_start", "event_end"),
+    )
+
+    def evaluate(
+        self,
+        source: pd.DataFrame,
+        processed: pd.DataFrame,
+        *,
+        table: str = "dataset",
+        identifier_columns: Iterable[str] | None = None,
+        code_columns: Iterable[str] | None = None,
+    ) -> DetectorResult:
+        """Return structured findings for changes between two table versions."""
+        result = DetectorResult(detector_name=self.NAME)
+        if not isinstance(source, pd.DataFrame) or not isinstance(processed, pd.DataFrame):
+            result.success = False
+            result.error = "source and processed must both be pandas DataFrames"
+            return result
+
+        source_rows, processed_rows = len(source), len(processed)
+        result.statistics.update({
+            "table": table,
+            "source_rows": source_rows,
+            "processed_rows": processed_rows,
+            "source_columns": len(source.columns),
+            "processed_columns": len(processed.columns),
+            "row_order_assumption": "same records in same order",
+        })
+
+        if source_rows != processed_rows:
+            self._issue(
+                result, table, "row_count_change", "CRITICAL",
+                original=source_rows, expected=source_rows,
+                metadata={"processed_rows": processed_rows, "delta": processed_rows - source_rows},
+            )
+
+        source_columns, processed_columns = set(source.columns), set(processed.columns)
+        removed = sorted(source_columns - processed_columns)
+        added = sorted(processed_columns - source_columns)
+        result.statistics["removed_columns"] = removed
+        result.statistics["added_columns"] = added
+        for column in removed:
+            self._issue(
+                result, table, "column_removed", "HIGH", column=column,
+                original=column, expected="source column retained unless explicitly approved",
+                metadata={"source_column_removed": True},
+            )
+
+        comparable_rows = min(source_rows, processed_rows)
+        common = [column for column in source.columns if column in processed.columns]
+        result.statistics["common_columns"] = len(common)
+
+        inferred_ids = set(identifier_columns or ())
+        inferred_codes = set(code_columns or ())
+        if identifier_columns is None:
+            inferred_ids = {c for c in common if self._looks_like_identifier(str(c))}
+        if code_columns is None:
+            inferred_codes = {c for c in common if self._looks_like_code(str(c))}
+
+        identifier_stats = {}
+        for column in sorted(inferred_ids.intersection(common)):
+            before = source[column].iloc[:comparable_rows]
+            after = processed[column].iloc[:comparable_rows]
+            mismatch = self._different_positions(before, after)
+            dtype_changed = str(source[column].dtype) != str(processed[column].dtype)
+            identifier_stats[column] = {
+                "mismatched_values": mismatch,
+                "source_dtype": str(source[column].dtype),
+                "processed_dtype": str(processed[column].dtype),
+                "dtype_changed": dtype_changed,
+            }
+            if mismatch:
+                self._issue(
+                    result, table, "identifier_value_changed", "CRITICAL", column,
+                    original=mismatch, expected=0,
+                    metadata={"identifier": True, "mismatched_rows": mismatch},
+                )
+            elif dtype_changed:
+                self._issue(
+                    result, table, "identifier_dtype_drift", "MEDIUM", column,
+                    original=str(processed[column].dtype),
+                    expected=str(source[column].dtype),
+                    metadata={"identifier": True, **identifier_stats[column]},
+                )
+        result.statistics["identifier_integrity"] = identifier_stats
+
+        code_stats = {}
+        for column in sorted(inferred_codes.intersection(common)):
+            before = source[column].iloc[:comparable_rows]
+            after = processed[column].iloc[:comparable_rows]
+            leading_zero_losses = self._leading_zero_losses(before, after)
+            code_stats[column] = {"leading_zero_losses": leading_zero_losses}
+            if leading_zero_losses:
+                self._issue(
+                    result, table, "code_leading_zero_loss", "CRITICAL", column,
+                    original=leading_zero_losses, expected=0,
+                    metadata={
+                        "code_identifier": True,
+                        "affected_rows": leading_zero_losses,
+                        "note": "Code values are identifiers/categories; leading zeros are significant.",
+                    },
+                )
+        result.statistics["code_integrity"] = code_stats
+
+        missingness = {}
+        for column in common:
+            before = source[column].iloc[:comparable_rows]
+            after = processed[column].iloc[:comparable_rows]
+            before_missing = int(before.isna().sum())
+            after_missing = int(after.isna().sum())
+            introduced = max(after_missing - before_missing, 0)
+            missingness[column] = {
+                "source_missing": before_missing,
+                "processed_missing": after_missing,
+                "newly_missing_net": introduced,
+            }
+            if introduced:
+                self._issue(
+                    result, table, "missingness_regression", "HIGH", column,
+                    original=before_missing, expected=before_missing,
+                    metadata={
+                        "processed_missing": after_missing,
+                        "newly_missing_net": introduced,
+                        "comparison_rows": comparable_rows,
+                    },
+                )
+        result.statistics["missingness_comparison"] = missingness
+
+        temporal = self._check_temporal_pairs(processed, common, table, result)
+        result.statistics["temporal_ordering"] = temporal
+        flag_stats = self._check_flag_effectiveness(processed, table, result)
+        result.statistics["flag_effectiveness"] = flag_stats
+        result.statistics["issue_count"] = result.issue_count
+        result.statistics["status"] = "integrity_regressions_detected" if result.issues else "no_regressions_detected"
+        return result
+
+    @staticmethod
+    def _looks_like_identifier(name: str) -> bool:
+        token = name.casefold()
+        return token == "id" or token.endswith("_id") or token in {
+            "subjectid", "hadmid", "stayid", "transferid", "row_id",
+        }
+
+    @staticmethod
+    def _looks_like_code(name: str) -> bool:
+        token = name.casefold()
+        return token == "code" or token.endswith("_code") or token in {
+            "icd", "icd_code", "icd10_code", "icd9_code",
+        }
+
+    @staticmethod
+    def _different_positions(before: pd.Series, after: pd.Series) -> int:
+        left = before.reset_index(drop=True)
+        right = after.reset_index(drop=True)
+        left_missing, right_missing = left.isna(), right.isna()
+        both_missing = left_missing & right_missing
+        equal = left.eq(right).fillna(False) | both_missing
+        return int((~equal).sum())
+
+    @staticmethod
+    def _leading_zero_losses(before: pd.Series, after: pd.Series) -> int:
+        losses = 0
+        for original, current in zip(before.tolist(), after.tolist()):
+            if pd.isna(original) or pd.isna(current):
+                continue
+            original_text = str(original).strip()
+            current_text = str(current).strip()
+            if len(original_text) > 1 and original_text.startswith("0") and original_text.isdigit():
+                if current_text.isdigit() and current_text == str(int(original_text)):
+                    losses += 1
+        return losses
+
+    def _check_temporal_pairs(
+        self, frame: pd.DataFrame, common: list[str], table: str, result: DetectorResult
+    ) -> dict[str, Any]:
+        stats: dict[str, Any] = {}
+        columns = {str(c).casefold(): c for c in common}
+        for start_name, end_name in self.TEMPORAL_PAIRS:
+            if start_name not in columns or end_name not in columns:
+                continue
+            start_col, end_col = columns[start_name], columns[end_name]
+            start = pd.to_datetime(frame[start_col], errors="coerce", utc=True)
+            end = pd.to_datetime(frame[end_col], errors="coerce", utc=True)
+            comparable = start.notna() & end.notna()
+            violations = int((end[comparable] < start[comparable]).sum())
+            stats[f"{start_col}->{end_col}"] = {
+                "comparable_rows": int(comparable.sum()),
+                "ordering_violations": violations,
+            }
+            if violations:
+                self._issue(
+                    result, table, "temporal_order_violation", "HIGH",
+                    column=f"{start_col},{end_col}",
+                    original=violations, expected=0,
+                    metadata={
+                        "start_column": str(start_col),
+                        "end_column": str(end_col),
+                        "violating_rows": violations,
+                        "comparable_rows": int(comparable.sum()),
+                        "rule": "end_timestamp_not_before_start_timestamp",
+                    },
+                )
+        return stats
+
+    def _check_flag_effectiveness(
+        self, frame: pd.DataFrame, table: str, result: DetectorResult
+    ) -> dict[str, Any]:
+        stats: dict[str, Any] = {}
+        candidates = [
+            c for c in frame.columns
+            if any(token in str(c).casefold() for token in ("outlier", "anomaly", "isolation_forest"))
+            and pd.api.types.is_bool_dtype(frame[c])
+        ]
+        for column in candidates:
+            counts = frame[column].value_counts(dropna=False).to_dict()
+            true_count = int(frame[column].fillna(False).astype(bool).sum())
+            stats[str(column)] = {
+                "true_count": true_count,
+                "false_count": int(len(frame) - true_count),
+                "distinct_values": int(frame[column].nunique(dropna=False)),
+                "value_counts": {str(k): int(v) for k, v in counts.items()},
+            }
+            if true_count == 0:
+                self._issue(
+                    result, table, "zero_yield_flag", "LOW", str(column),
+                    original=0, expected="detector yield explicitly assessed",
+                    metadata={
+                        "flag_column": str(column),
+                        "flagged_rows": 0,
+                        "row_count": len(frame),
+                        "note": "A zero-yield flag is not necessarily a defect; inspect calibration and detector assumptions.",
+                    },
+                )
+        return stats
+
+    @staticmethod
+    def _issue(
+        result: DetectorResult,
+        table: str,
+        issue_type: str,
+        severity: str,
+        column: str | None = None,
+        original: Any = None,
+        expected: Any = None,
+        metadata: dict[str, Any] | None = None,
+    ) -> None:
+        result.issues.append(Issue(
+            table=table,
+            row_index=-1,
+            column=column,
+            issue_type=issue_type,
+            severity=severity,
+            detector=PreprocessingIntegrityEvaluator.NAME,
+            original_value=original,
+            expected_value=expected,
+            confidence=1.0,
+            metadata=metadata or {},
+        ))
