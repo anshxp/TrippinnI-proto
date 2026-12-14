@@ -354,52 +354,61 @@ def run_langgraph_dataset_workflow(
 
         # Evaluate exactly the same bounded prefix on both sides. The CSV
         # reader explicitly preserves code-like identifiers as strings.
-        source_frame = read_prefix(source_path, config.PROFILE_MAX_ROWS)
-        processed_frame = read_prefix(processed_path, config.PROFILE_MAX_ROWS)
         table = state["current_table"]
+        try:
+            source_frame = read_prefix(source_path, config.PROFILE_MAX_ROWS)
+            processed_frame = read_prefix(processed_path, config.PROFILE_MAX_ROWS)
 
-        integrity = PreprocessingIntegrityEvaluator().evaluate(
-            source_frame, processed_frame, table=table
-        )
-        semantic_validator = HealthcareSemanticValidator()
-        semantic_before = semantic_validator.validate(source_frame, table=table)
-        semantic_after = semantic_validator.validate(processed_frame, table=table)
+            integrity = PreprocessingIntegrityEvaluator().evaluate(
+                source_frame, processed_frame, table=table
+            )
+            semantic_validator = HealthcareSemanticValidator()
+            semantic_before = semantic_validator.validate(source_frame, table=table)
+            semantic_after = semantic_validator.validate(processed_frame, table=table)
 
-        before_counts = {}
-        after_counts = {}
-        for issue in semantic_before.issues:
-            before_counts[issue.issue_type] = before_counts.get(issue.issue_type, 0) + 1
-        for issue in semantic_after.issues:
-            after_counts[issue.issue_type] = after_counts.get(issue.issue_type, 0) + 1
-        issue_types = sorted(set(before_counts) | set(after_counts))
-        semantic_delta = {
-            issue_type: {
-                "before_count": before_counts.get(issue_type, 0),
-                "after_count": after_counts.get(issue_type, 0),
-                "count_delta": after_counts.get(issue_type, 0) - before_counts.get(issue_type, 0),
+            before_counts = {}
+            after_counts = {}
+            for issue in semantic_before.issues:
+                before_counts[issue.issue_type] = before_counts.get(issue.issue_type, 0) + 1
+            for issue in semantic_after.issues:
+                after_counts[issue.issue_type] = after_counts.get(issue.issue_type, 0) + 1
+            issue_types = sorted(set(before_counts) | set(after_counts))
+            semantic_delta = {
+                issue_type: {
+                    "before_count": before_counts.get(issue_type, 0),
+                    "after_count": after_counts.get(issue_type, 0),
+                    "count_delta": after_counts.get(issue_type, 0) - before_counts.get(issue_type, 0),
+                }
+                for issue_type in issue_types
             }
-            for issue_type in issue_types
-        }
 
-        data_quality = {
-            "status": "completed",
-            "scope": "same bounded source/output prefix",
-            "row_limit": config.PROFILE_MAX_ROWS,
-            "integrity": integrity.to_dict(),
-            "semantic_before": semantic_before.to_dict(),
-            "semantic_after": semantic_after.to_dict(),
-            "semantic_issue_count_delta": semantic_delta,
-            "interpretation": (
-                "Semantic issue deltas are aggregate counts, not row-level adjudications. "
-                "Integrity checks are observational and never modify data."
-            ),
-        }
+            data_quality = {
+                "status": "completed",
+                "scope": "same bounded source/output prefix",
+                "row_limit": config.PROFILE_MAX_ROWS,
+                "integrity": integrity.to_dict(),
+                "semantic_before": semantic_before.to_dict(),
+                "semantic_after": semantic_after.to_dict(),
+                "semantic_issue_count_delta": semantic_delta,
+                "interpretation": (
+                    "Semantic issue deltas are aggregate counts, not row-level adjudications. "
+                    "Integrity checks are observational and never modify data."
+                ),
+            }
+            del source_frame, processed_frame
+        except Exception as exc:
+            data_quality = {
+                "status": "failed",
+                "error": f"{type(exc).__name__}: {exc}",
+                "scope": "same bounded source/output prefix",
+                "row_limit": config.PROFILE_MAX_ROWS,
+            }
+
         dq_path = audit_dir / f"{table}_data_quality_evaluation.json"
-        _write_json(dq_path, data_quality)
         data_quality["report_path"] = str(dq_path)
+        _write_json(dq_path, data_quality)
         evaluation["data_quality"] = data_quality
 
-        del source_frame, processed_frame
         return {"evaluation_result": evaluation}
 
     def write_audit(state):
