@@ -49,6 +49,18 @@ class QualityScore:
         self, issues: List[Issue], total_records: int, total_cells: int | None = None
     ) -> dict:
         counts = Counter(issue.issue_type.lower() for issue in issues)
+        dimension_issue_types = {
+            "conformance": {"conformance", "invalid_icd_code_format", "unsupported_icd_version"},
+            "temporal": {"temporal", "temporal_order_violation"},
+            "plausibility": {"plausibility", "negative_length_of_stay"},
+        }
+        dimension_counts = {
+            dimension: sum(
+                1 for issue in issues
+                if issue.issue_type.lower() in issue_types
+            )
+            for dimension, issue_types in dimension_issue_types.items()
+        }
 
         # Missingness findings are column-level aggregates. Their metadata
         # carries the number of affected cells, which is the correct
@@ -93,7 +105,7 @@ class QualityScore:
                 if name == "missing"
                 else referential_affected
                 if name == "referential"
-                else int(counts.get(name, 0))
+                else int(dimension_counts.get(name, counts.get(name, 0)))
             )
             denominator = denominators[name]
             error_rate = min(count / denominator, 1.0)
