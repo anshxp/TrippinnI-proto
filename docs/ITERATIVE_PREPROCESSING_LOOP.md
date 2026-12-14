@@ -24,7 +24,7 @@ The planner returns:
 
 An empty action list requires `stop=true`. The model must not claim `ideal` merely because the action catalog is limited. If no safe justified action remains, it should report `blocked`, not `ideal`.
 
-The loop is bounded by `TRIPPINNI_PREPROCESSING_MAX_ITERATIONS` (default: 3). This is a hard safety limit against runaway calls and repeated transformations. Reaching the limit does not imply that the dataset is ideal; the audit records `max_iterations_reached` and preserves the model's readiness assessment.
+The loop is bounded by `TRIPPINNI_PREPROCESSING_MAX_ITERATIONS` (default: 5). This is a hard safety limit against runaway calls and repeated transformations. Reaching the limit does not imply that the dataset is ideal; the audit records `max_iterations_reached` and preserves the model's readiness assessment.
 
 LLM feedback contains aggregate profiling and evaluation metadata, not row-level issue details or clinical notes. The LLM is called once per planning round, never inside the chunk-processing loop. Python validates and executes all actions. Approval-required actions remain fail-closed unless explicitly approved.
 
