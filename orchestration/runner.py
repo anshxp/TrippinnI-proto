@@ -488,6 +488,8 @@ def run_langgraph_dataset_workflow(
             "selection_rationale": state.get("selection_rationale", ""),
             "selection_provider": state.get("selection_provider"),
             "selection_model": state.get("selection_model"),
+            "planner_provider": current_plan.get("planner_provider"),
+            "planner_model": current_plan.get("planner_model"),
             "source_file": state.get("current_source_path"),
             "before_profile": state.get("before_profile_path"),
             "preprocessing_plan": state.get("plan_path"),
@@ -576,7 +578,7 @@ def run_langgraph_dataset_workflow(
         key, _, value = entry.partition(": ")
         errors[key] = value or entry
     report = {
-        "workflow_version": "langgraph-sequential-preprocessing-1.0",
+        "workflow_version": "langgraph-iterative-preprocessing-1.1",
         "run_id": run_id,
         "run_directory": str(run_root),
         "max_files": max_files,
