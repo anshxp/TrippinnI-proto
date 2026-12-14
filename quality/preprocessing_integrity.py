@@ -252,10 +252,11 @@ class PreprocessingIntegrityEvaluator:
             if start_name not in columns or end_name not in columns:
                 continue
             start_col, end_col = columns[start_name], columns[end_name]
-            before_start = pd.to_datetime(source[start_col], errors="coerce", utc=True)
-            before_end = pd.to_datetime(source[end_col], errors="coerce", utc=True)
-            after_start = pd.to_datetime(processed[start_col], errors="coerce", utc=True)
-            after_end = pd.to_datetime(processed[end_col], errors="coerce", utc=True)
+            comparable_rows = min(len(source), len(processed))
+            before_start = pd.to_datetime(source[start_col].iloc[:comparable_rows], errors="coerce", utc=True)
+            before_end = pd.to_datetime(source[end_col].iloc[:comparable_rows], errors="coerce", utc=True)
+            after_start = pd.to_datetime(processed[start_col].iloc[:comparable_rows], errors="coerce", utc=True)
+            after_end = pd.to_datetime(processed[end_col].iloc[:comparable_rows], errors="coerce", utc=True)
 
             before_comparable = before_start.notna() & before_end.notna()
             after_comparable = after_start.notna() & after_end.notna()
