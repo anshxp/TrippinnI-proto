@@ -15,8 +15,8 @@ class _SequenceProvider:
             {"task": "file_selection", "selected_file": "table_b", "rationale": "Select second table."},
         ]
         self.plan_responses = [
-            {"actions": [], "rationale": "No justified transformations.", "stop": True},
-            {"actions": [], "rationale": "No justified transformations.", "stop": True},
+            {"actions": [], "rationale": "No justified transformations.", "stop": True, "readiness_status": "ideal", "stop_reason": "no_safe_action_required"},
+            {"actions": [], "rationale": "No justified transformations.", "stop": True, "readiness_status": "ideal", "stop_reason": "no_safe_action_required"},
         ]
         self.plan_prompts = []
         self.last_provider = "test"
