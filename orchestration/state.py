@@ -19,6 +19,10 @@ class WorkflowState(TypedDict, total=False):
     initial_profile_summaries: dict[str, Any]
     current_table: str
     current_source_path: str
+    current_working_path: str
+    max_table_iterations: int
+    table_iteration: int
+    iteration_history: list[dict[str, Any]]
     current_table_profile: dict[str, Any]
     before_profile: dict[str, Any]
     before_profile_path: str
