@@ -383,7 +383,7 @@ class PreprocessingIntegrityEvaluator:
                     "isolation_flagged": isolation_count,
                     "intersection": intersection,
                     "union": union,
-                    "jaccard": round(intersection / union, 6) if union else 1.0,
+                    "jaccard": round(intersection / union, 6) if union else None,
                     "isolation_subset_of_iqr": bool(
                         (isolation_mask & ~iqr_mask).sum() == 0
                     ),
