@@ -26,3 +26,6 @@ This module is not yet wired into the LangGraph runner. Integration should be a 
 ## Detector agreement
 
 When Boolean IQR and Isolation Forest flag columns are present, the evaluator also reports intersection, union, Jaccard agreement, and whether one flag set is a subset of the other. These are descriptive agreement statistics only. Agreement does not establish anomaly-detection accuracy without adjudicated labels or another defensible reference.
+
+
+Column removal is severity-aware: identifier/code removal is critical, temporal-field removal is high, and ordinary feature removal is a low-severity plan-review signal. Row-count changes are high-severity review signals rather than automatic proof of corruption, because an explicitly planned deduplication can legitimately change row counts.
