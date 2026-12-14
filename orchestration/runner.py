@@ -382,13 +382,22 @@ def run_langgraph_dataset_workflow(
                 for issue_type in issue_types
             }
 
+            def compact_detector_result(result, issue_limit=100):
+                payload = result.to_dict()
+                all_issues = payload.get("issues", [])
+                payload["total_issue_details"] = len(all_issues)
+                payload["issues_truncated"] = len(all_issues) > issue_limit
+                payload["issues"] = all_issues[:issue_limit]
+                return payload
+
             data_quality = {
                 "status": "completed",
                 "scope": "same bounded source/output prefix",
                 "row_limit": config.PROFILE_MAX_ROWS,
-                "integrity": integrity.to_dict(),
-                "semantic_before": semantic_before.to_dict(),
-                "semantic_after": semantic_after.to_dict(),
+                "issue_detail_limit_per_detector": 100,
+                "integrity": compact_detector_result(integrity),
+                "semantic_before": compact_detector_result(semantic_before),
+                "semantic_after": compact_detector_result(semantic_after),
                 "semantic_issue_count_delta": semantic_delta,
                 "interpretation": (
                     "Semantic issue deltas are aggregate counts, not row-level adjudications. "
