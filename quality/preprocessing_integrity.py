@@ -184,8 +184,32 @@ class PreprocessingIntegrityEvaluator:
         right = after.reset_index(drop=True)
         left_missing, right_missing = left.isna(), right.isna()
         both_missing = left_missing & right_missing
-        equal = left.eq(right).fillna(False) | both_missing
+        equal_values = [
+            PreprocessingIntegrityEvaluator._scalar_values_equal(a, b)
+            for a, b in zip(left.tolist(), right.tolist())
+        ]
+        equal = pd.Series(equal_values, dtype=bool) | both_missing.reset_index(drop=True)
         return int((~equal).sum())
+
+    @staticmethod
+    def _scalar_values_equal(left: Any, right: Any) -> bool:
+        if pd.isna(left) and pd.isna(right):
+            return True
+        if pd.isna(left) or pd.isna(right):
+            return False
+        if left == right:
+            return True
+        # Treat lexical and numeric representations as equivalent only when
+        # the lexical form has no significant leading zeros.
+        left_text, right_text = str(left).strip(), str(right).strip()
+        for lexical, other in ((left_text, right), (right_text, left)):
+            if lexical.isdigit() and (len(lexical) == 1 or not lexical.startswith("0")):
+                try:
+                    if float(lexical).is_integer() and float(lexical) == float(other):
+                        return True
+                except (TypeError, ValueError, OverflowError):
+                    pass
+        return False
 
     @staticmethod
     def _leading_zero_losses(before: pd.Series, after: pd.Series) -> int:
@@ -196,8 +220,12 @@ class PreprocessingIntegrityEvaluator:
             original_text = str(original).strip()
             current_text = str(current).strip()
             if len(original_text) > 1 and original_text.startswith("0") and original_text.isdigit():
-                if current_text.isdigit() and current_text == str(int(original_text)):
-                    losses += 1
+                try:
+                    numeric_current = float(current_text)
+                    if numeric_current.is_integer() and int(numeric_current) == int(original_text):
+                        losses += 1
+                except (TypeError, ValueError, OverflowError):
+                    continue
         return losses
 
     def _check_temporal_pairs(
