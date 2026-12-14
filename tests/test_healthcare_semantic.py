@@ -37,3 +37,15 @@ def test_missing_code_version_pairs_are_reported_as_coverage_not_invalid():
     result = HealthcareSemanticValidator().validate(frame)
     assert result.issue_count == 0
     assert result.statistics["icd_validation"]["missing_code_or_version_pairs"] == 1
+
+
+def test_semantic_validator_supports_multi_table_quality_detector_interface():
+    datasets = {
+        "diagnoses": pd.DataFrame({"icd_code": ["bad"], "icd_version": [9]}),
+        "icustays": pd.DataFrame({"los": [1.0, -1.0]}),
+    }
+
+    result = HealthcareSemanticValidator().detect(datasets, profile={})
+
+    assert result.statistics["tables_evaluated"] == 2
+    assert result.issue_count == 2
