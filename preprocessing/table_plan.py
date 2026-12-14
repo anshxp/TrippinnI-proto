@@ -36,8 +36,12 @@ def generate_table_plan(
     ]
     prompt = (
         "You are TrippinnI's EHR preprocessing planning agent. Create one "
-        "coherent table-level preprocessing plan. Return JSON only with keys "
-        "actions, rationale, stop. actions must be a list of at most "
+        "coherent incremental preprocessing plan for the CURRENT table state. Return JSON only with keys "
+        "actions, rationale, stop, readiness_status, stop_reason. readiness_status must be ideal, needs_work, "
+        "blocked, or not_assessed. Set stop=true only when the current dataset is satisfactory for the stated "
+        "objective (ideal), or when no safe justified action remains (blocked); do not claim ideal merely because "
+        "the available action catalog is limited. If needs_work, set stop=false and propose the next incremental "
+        "actions. actions must be a list of at most "
         f"{max_actions} objects, each containing action, parameters, rationale. "
         "Every action must exactly match an available action and its parameter "
         "schema. Do not invent actions or columns. Preserve identifiers, primary/"
@@ -72,4 +76,11 @@ def generate_table_plan(
     result["actions"] = planned
     result["rationale"] = str(result.get("rationale", ""))
     result["stop"] = bool(result.get("stop", False))
+    readiness = str(result.get("readiness_status", "not_assessed")).strip().lower()
+    if readiness not in {"ideal", "needs_work", "blocked", "not_assessed"}:
+        readiness = "not_assessed"
+    result["readiness_status"] = readiness
+    result["stop_reason"] = str(result.get("stop_reason", ""))
+    if not result["actions"] and not result["stop"]:
+        raise ValueError("Planner must set stop=true when it proposes no actions.")
     return result
