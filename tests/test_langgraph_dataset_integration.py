@@ -18,6 +18,7 @@ class _SequenceProvider:
             {"actions": [], "rationale": "No justified transformations.", "stop": True},
             {"actions": [], "rationale": "No justified transformations.", "stop": True},
         ]
+        self.plan_prompts = []
         self.last_provider = "test"
         self.last_model = "stub"
         self.preferred_provider = "test"
@@ -29,6 +30,7 @@ class _SequenceProvider:
         return json.dumps(response)
 
     def generate_json(self, prompt, max_output_tokens=4096):
+        self.plan_prompts.append(prompt)
         return json.dumps(self.plan_responses.pop(0))
 
 
@@ -72,6 +74,59 @@ class LangGraphDatasetIntegrationTests(unittest.TestCase):
                 dq_payload = json.loads(dq_report.read_text(encoding="utf-8"))
                 self.assertEqual(dq_payload["status"], "completed")
                 self.assertEqual(dq_payload["integrity"]["issue_count"], 0)
+
+
+    def test_table_runs_iteratively_until_llm_declares_ideal(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            source = root / "table_a.csv"
+            pd.DataFrame({"record_id": [1, 2, 3, 4, 5], "value": [1.0, 2.0, 3.0, 4.0, 100.0]}).to_csv(source, index=False)
+
+            pipeline = _Pipeline()
+            pipeline.provider.validated_responses = [
+                {"task": "file_selection", "selected_file": "table_a", "rationale": "Select the test table."}
+            ]
+            pipeline.provider.plan_responses = [
+                {
+                    "actions": [
+                        {
+                            "action": "flag_iqr_outliers",
+                            "parameters": {"column": "value"},
+                            "rationale": "Flag statistically extreme values without deleting clinical measurements.",
+                        }
+                    ],
+                    "rationale": "The current profile supports an outlier review flag.",
+                    "stop": False,
+                    "readiness_status": "needs_work",
+                },
+                {
+                    "actions": [],
+                    "rationale": "The flag is present and no further safe action is justified.",
+                    "stop": True,
+                    "readiness_status": "ideal",
+                    "stop_reason": "preprocessing_objective_met",
+                },
+            ]
+
+            result = run_langgraph_dataset_workflow(
+                {"table_a": source},
+                root / "outputs",
+                pipeline=pipeline,
+                max_files=1,
+            )
+
+            item = result["files"]["table_a"]
+            self.assertEqual(item["status"], "completed")
+            self.assertEqual(item["table_iterations"], 1)
+            self.assertEqual(item["readiness_status"], "ideal")
+            self.assertEqual(len(item["iteration_history"]), 1)
+            self.assertEqual(len(pipeline.provider.plan_prompts), 2)
+            self.assertIn("value__iqr_outlier_flag", pipeline.provider.plan_prompts[1])
+            self.assertIn("previous_evaluation", pipeline.provider.plan_prompts[1])
+
+            processed = pd.read_csv(item["processed_file"])
+            self.assertIn("value__iqr_outlier_flag", processed.columns)
+            self.assertTrue(processed["value__iqr_outlier_flag"].any())
 
 
 if __name__ == "__main__":
