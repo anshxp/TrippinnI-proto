@@ -202,6 +202,11 @@ class PreprocessingIntegrityEvaluator:
         # Treat lexical and numeric representations as equivalent only when
         # the lexical form has no significant leading zeros.
         left_text, right_text = str(left).strip(), str(right).strip()
+        if (
+            (left_text.isdigit() and len(left_text) > 1 and left_text.startswith("0"))
+            or (right_text.isdigit() and len(right_text) > 1 and right_text.startswith("0"))
+        ):
+            return False
         for lexical, other in ((left_text, right), (right_text, left)):
             if lexical.isdigit() and (len(lexical) == 1 or not lexical.startswith("0")):
                 try:
