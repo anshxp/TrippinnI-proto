@@ -234,7 +234,7 @@ def run_langgraph_dataset_workflow(
             "planner_model": getattr(action_provider, "last_model", None),
             "plan_attempt": attempt,
         })
-        plan_path = audit_dir / f"{table}_preprocessing_plan.json"
+        plan_path = audit_dir / f"{table}_iteration_{int(state.get('table_iteration', 0)) + 1:02d}_preprocessing_plan.json"
         _write_json(plan_path, plan)
         print(f"[LANGGRAPH] {table}: generated one table-level plan with {len(plan.get('actions', []))} action(s)", flush=True)
         return {"preprocessing_plan": plan, "plan_path": str(plan_path), "plan_attempts": attempt}
@@ -463,6 +463,7 @@ def run_langgraph_dataset_workflow(
             "iteration": int(state.get("table_iteration", 0)),
             "execution_status": execution.get("status", "unknown"),
             "plan_action_count": len((state.get("preprocessing_plan") or {}).get("actions", [])),
+            "plan_path": state.get("plan_path", ""),
             "profile_path": state.get("post_profile_path", ""),
             "evaluation_path": str(dq_path),
             "data_quality_status": (evaluation.get("data_quality") or {}).get("status", "unknown"),
@@ -499,6 +500,7 @@ def run_langgraph_dataset_workflow(
             "evaluation": state.get("evaluation_result", {}),
             "plan_action_count": len((state.get("preprocessing_plan") or {}).get("actions", [])),
             "table_iterations": int(state.get("table_iteration", 0)),
+            "planner_rounds": int(state.get("plan_attempts", 0)),
             "iteration_history": state.get("iteration_history", []),
             "readiness_status": (state.get("preprocessing_plan") or {}).get("readiness_status", "not_assessed"),
             "stop_reason": (
