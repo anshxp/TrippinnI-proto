@@ -212,7 +212,8 @@ def run_langgraph_dataset_workflow(
                         "global_schema_map": state.get("global_schema_map", {}),
                         "iteration": int(state.get("table_iteration", 0)) + 1,
                         "max_iterations": int(config.PREPROCESSING_MAX_ITERATIONS),
-                        "instruction": "Assess the CURRENT dataset after previous rounds. Stop only when satisfactory for the objective or no safe justified action remains; otherwise propose the next incremental actions.",
+                        "preprocessing_objective": "Make the inspected table analysis-ready by addressing only evidenced, safely addressable data-quality issues while preserving identifiers, source clinical values, temporal structure, repeated measurements, and row semantics. Prefer diagnostic flags over destructive changes. Imputation remains disabled unless explicitly enabled and approved.",
+                        "instruction": "Assess the CURRENT dataset after previous rounds. Declare ideal only when no further evidenced, safe, allow-listed action is justified for this objective. Declare blocked when material issues remain but no safe action is available. Otherwise propose the next incremental actions.",
                     },
                 )
             except Exception as exc:
