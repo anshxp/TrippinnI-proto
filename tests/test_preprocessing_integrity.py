@@ -141,3 +141,21 @@ def test_reports_temporal_regression_even_when_total_violation_count_is_unchange
     assert issue.metadata["processed_violations"] == 1
     assert issue.metadata["newly_introduced_violations"] == 1
     assert issue.metadata["resolved_violations"] == 1
+
+
+def test_protected_identifier_and_code_removal_is_critical_but_other_column_removal_is_review():
+    source = pd.DataFrame({
+        "subject_id": [1, 2],
+        "icd_code": ["001", "002"],
+        "comment": ["a", "b"],
+    })
+    processed = source.drop(columns=["subject_id", "icd_code", "comment"])
+
+    result = PreprocessingIntegrityEvaluator().evaluate(source, processed)
+    removed = {issue.column: issue for issue in result.issues}
+
+    assert removed["subject_id"].issue_type == "protected_column_removed"
+    assert removed["subject_id"].severity == "CRITICAL"
+    assert removed["icd_code"].severity == "CRITICAL"
+    assert removed["comment"].issue_type == "column_removed"
+    assert removed["comment"].severity == "LOW"
