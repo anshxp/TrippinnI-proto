@@ -4,7 +4,6 @@ on:
   push:
     branches:
       - langgraph-integration
-      - healthcare-dq-base
   pull_request:
     branches:
       - LLM-guided-repeated-actions
