@@ -1,4 +1,4 @@
-"""Generate one structured, allow-listed preprocessing plan per table."""
+"""Generate structured, allow-listed incremental preprocessing plans."""
 from __future__ import annotations
 
 import json
@@ -16,7 +16,7 @@ def generate_table_plan(
     validation_feedback: str | None = None,
     context_metadata: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Ask the hosted model for one table-level plan in a single request.
+    """Ask the hosted model for the next incremental table-level plan in one request.
 
     The prompt contains aggregate profile metadata and action schemas only.
     No patient-level rows or clinical notes are included.
@@ -36,15 +36,19 @@ def generate_table_plan(
     ]
     prompt = (
         "You are TrippinnI's EHR preprocessing planning agent. Create one "
-        "coherent table-level preprocessing plan. Return JSON only with keys "
-        "actions, rationale, stop. actions must be a list of at most "
+        "coherent incremental preprocessing plan for the CURRENT table state. Return JSON only with keys "
+        "actions, rationale, stop, readiness_status, stop_reason. readiness_status must be ideal, needs_work, "
+        "blocked, or not_assessed. Set stop=true only when the current dataset is satisfactory for the stated "
+        "objective (ideal), or when no safe justified action remains (blocked); do not claim ideal merely because "
+        "the available action catalog is limited. If needs_work, set stop=false and propose the next incremental "
+        "actions. actions must be a list of at most "
         f"{max_actions} objects, each containing action, parameters, rationale. "
         "Every action must exactly match an available action and its parameter "
         "schema. Do not invent actions or columns. Preserve identifiers, primary/"
         "foreign keys, timestamps, temporal ordering, repeated measurements and "
         "clinical meaning. Prefer flagging over deleting or overwriting. Do not "
         "select an action when evidence is insufficient. Actions requiring human "
-        "approval must remain marked as such. An empty actions list is valid.\n"
+        "approval must remain marked as such. Reassess prior actions and evaluation feedback each round; do not repeat actions unless the latest evidence justifies them. An empty actions list is valid only when stop=true.\n"
         "TABLE_PROFILE=" + json.dumps(profile, ensure_ascii=False, separators=(",", ":"), default=str) +
         "\nAVAILABLE_ACTIONS=" + json.dumps(catalog, ensure_ascii=False, separators=(",", ":"), default=str) +
         "\nCONTEXT_METADATA=" + json.dumps(context_metadata or {}, ensure_ascii=False, separators=(",", ":"), default=str) +
@@ -72,4 +76,19 @@ def generate_table_plan(
     result["actions"] = planned
     result["rationale"] = str(result.get("rationale", ""))
     result["stop"] = bool(result.get("stop", False))
+    readiness = str(result.get("readiness_status", "not_assessed")).strip().lower()
+    if readiness not in {"ideal", "needs_work", "blocked", "not_assessed"}:
+        readiness = "not_assessed"
+    result["readiness_status"] = readiness
+    result["stop_reason"] = str(result.get("stop_reason", ""))
+    if not result["actions"] and not result["stop"]:
+        raise ValueError("Planner must set stop=true when it proposes no actions.")
+    if result["stop"] and readiness not in {"ideal", "blocked"}:
+        raise ValueError("Planner must explicitly report readiness_status='ideal' or 'blocked' when stopping.")
+    if result["stop"] and result["actions"]:
+        raise ValueError("Planner must not stop while proposing actions; execute them and reassess in the next round.")
+    if result["stop"] and readiness == "needs_work":
+        raise ValueError("Planner cannot stop with readiness_status='needs_work'.")
+    if not result["stop"] and readiness in {"ideal", "blocked"}:
+        raise ValueError("Planner must stop when readiness_status is ideal or blocked.")
     return result

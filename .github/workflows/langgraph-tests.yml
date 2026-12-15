@@ -7,6 +7,7 @@ on:
   pull_request:
     branches:
       - LLM-guided-repeated-actions
+      - langgraph-integration
 
 jobs:
   langgraph-tests:
@@ -20,7 +21,7 @@ jobs:
       - name: Install focused test dependencies
         run: |
           python -m pip install --upgrade pip
-          python -m pip install "numpy>=1.26,<2.4" "pandas>=2.2,<3" "scikit-learn>=1.5" requests psutil python-dotenv joblib "langgraph>=1,<2" "langgraph-checkpoint-sqlite>=3,<4"
+          python -m pip install "numpy>=1.26,<2.4" "pandas>=2.2,<3" "scikit-learn>=1.5" requests psutil python-dotenv joblib rapidfuzz "langgraph>=1,<2" "langgraph-checkpoint-sqlite>=3,<4"
       - name: Test LangGraph foundation and deterministic plan execution
         run: |
           python -m unittest discover -s tests -p 'test_langgraph_*.py' -v
@@ -28,3 +29,8 @@ jobs:
           python -m unittest discover -s tests -p 'test_llm_guided_sequential.py' -v
           python -m unittest discover -s tests -p 'test_llm_guided_providers.py' -v
           python -m unittest discover -s tests -p 'test_boolean_and_run_archive.py' -v
+          python -m unittest discover -s tests -p 'test_preprocessing_integrity.py' -v
+          python -m unittest discover -s tests -p 'test_healthcare_semantic.py' -v
+          python -m unittest discover -s tests -p 'test_healthcare_quality_score.py' -v
+          python -m unittest discover -s tests -p 'test_csv_code_ingestion.py' -v
+          python -m unittest discover -s tests -p 'test_cross_table_integrity.py' -v

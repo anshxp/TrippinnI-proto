@@ -9,6 +9,7 @@ from typing import Any
 import pandas as pd
 
 from preprocessing.plan_executor import execute_plan_on_dataframe
+from preprocessing.csv_io import code_column_dtypes
 
 
 def run_csv_with_plan(
@@ -50,9 +51,14 @@ def run_csv_with_plan(
     committed_actions = 0
     failed_chunks = 0
     chunk_number = 0
+    source_dtypes = code_column_dtypes(source)
     try:
         for chunk_number, frame in enumerate(
-            pd.read_csv(source, chunksize=chunksize, nrows=max_rows, low_memory=False), start=1
+            pd.read_csv(
+                source, chunksize=chunksize, nrows=max_rows,
+                low_memory=False, dtype=source_dtypes,
+            ),
+            start=1,
         ):
             print(
                 f"[LANGGRAPH EXECUTION] table={source.name} chunk={chunk_number} "
@@ -102,7 +108,10 @@ def run_csv_with_plan(
             pd.read_csv(source, nrows=0).to_csv(temporary, index=False)
         else:
             for index, chunk_path in enumerate(chunk_paths):
-                output_chunk = pd.read_csv(chunk_path, low_memory=False)
+                output_chunk = pd.read_csv(
+                    chunk_path, low_memory=False,
+                    dtype=code_column_dtypes(chunk_path),
+                )
                 output_chunk = output_chunk.reindex(columns=output_columns)
                 output_chunk.to_csv(
                     temporary,

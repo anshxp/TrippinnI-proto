@@ -33,6 +33,8 @@ class CrossTableIntegrityDetector:
         self,
         datasets: Dict[str, pd.DataFrame],
         graph: Any,
+        *,
+        allow_fuzzy_matches: bool = True,
     ) -> DetectorResult:
         result = DetectorResult(detector_name=self.name)
         relationships = self._relationship_candidates(graph, datasets)
@@ -62,7 +64,11 @@ class CrossTableIntegrityDetector:
             # allowed to resolve values that remain unmatched after that step.
             child_values = self._canonical_values(child[source_column])
             parent_values = self._canonical_values(parent[target_column])
-            boundary = self._ml_boundary_matches(child_values, parent_values)
+            boundary = (
+                self._ml_boundary_matches(child_values, parent_values)
+                if allow_fuzzy_matches
+                else {"matches": {}, "candidate_count": 0, "ambiguous_count": 0, "model_used": False}
+            )
             ml_matches = boundary["matches"]
 
             if ml_matches:
@@ -103,6 +109,7 @@ class CrossTableIntegrityDetector:
                 and stats["duplicate_parent_keys"] == 0
             )
 
+            stats["fuzzy_matching_allowed"] = bool(allow_fuzzy_matches)
             stats.update({
                 "child_table": source_table,
                 "child_column": source_column,
