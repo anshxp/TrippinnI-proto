@@ -40,6 +40,7 @@ class LangGraphCheckpointResumeTests(unittest.TestCase):
                 "profile_after": noop,
                 "evaluate_table": noop,
                 "write_audit": noop,
+                "evaluate_cross_table_integrity": noop,
             }
             config = {"configurable": {"thread_id": "resume-test"}}
             with open_sqlite_checkpointer(checkpoint) as saver:

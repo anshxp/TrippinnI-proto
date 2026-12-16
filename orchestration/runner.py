@@ -16,6 +16,9 @@ from preprocessing.plan_executor import validate_table_plan
 from preprocessing.planned_csv_runtime import run_csv_with_plan
 from preprocessing.registry import build_action_registry, profile_dataframe
 from preprocessing.table_plan import generate_table_plan
+from context.semantic_context import SemanticContextBuilder
+from context.knowledge_graph import KnowledgeGraphBuilder
+from detectors.cross_table_integrity_detector import CrossTableIntegrityDetector
 from quality.healthcare_semantic import HealthcareSemanticValidator
 from quality.preprocessing_integrity import PreprocessingIntegrityEvaluator
 
@@ -637,6 +640,95 @@ def run_langgraph_dataset_workflow(
             "last_table_audit": str(table_audit),
         }
 
+    def evaluate_cross_table_integrity(state):
+        """Validate candidate relationships across successfully processed tables."""
+        report = {
+            "status": "not_assessed",
+            "scope": "bounded prefixes of successfully processed table outputs",
+            "row_limit": int(config.PREPROCESSING_MAX_ROWS),
+            "fuzzy_matching_allowed": False,
+            "datasets_loaded": 0,
+            "candidate_relationships": 0,
+            "validated_relationships": 0,
+            "skipped_relationships": 0,
+            "issue_count": 0,
+            "issues": [],
+            "statistics": {},
+        }
+        errors = list(state.get("errors", []))
+        try:
+            if not isinstance(profile_reports, dict) or not profile_reports:
+                report["reason"] = (
+                    "Original profile reports were not supplied; semantic relationship "
+                    "candidates cannot be built reliably."
+                )
+            else:
+                semantic_context = SemanticContextBuilder().build(profile_reports)
+                knowledge_graph = KnowledgeGraphBuilder().build(semantic_context)
+                datasets = {}
+                unavailable = []
+                for item in state.get("completed_tables", []):
+                    table = item.get("table")
+                    processed_path = item.get("processed_file")
+                    if item.get("status") != "completed" or not processed_path:
+                        unavailable.append({"table": table, "reason": "table_not_successfully_processed"})
+                        continue
+                    path = Path(processed_path)
+                    if not path.is_file():
+                        unavailable.append({"table": table, "reason": "processed_file_missing"})
+                        continue
+                    datasets[table] = read_prefix(path, config.PREPROCESSING_MAX_ROWS)
+
+                detector_result = CrossTableIntegrityDetector().detect(
+                    datasets,
+                    knowledge_graph,
+                    allow_fuzzy_matches=False,
+                )
+                detector_payload = detector_result.to_dict()
+                statistics = detector_payload.get("statistics", {})
+                report.update({
+                    "status": "completed",
+                    "datasets_loaded": len(datasets),
+                    "candidate_relationships": int(statistics.get("candidate_relationships", 0)),
+                    "validated_relationships": int(statistics.get("validated_relationships", 0)),
+                    "skipped_relationships": int(statistics.get("skipped_relationships", 0)),
+                    "issue_count": int(detector_result.issue_count),
+                    "issues": detector_payload.get("issues", []),
+                    "statistics": statistics,
+                    "unavailable_tables": unavailable,
+                    "relationship_graph": {
+                        "node_count": len(knowledge_graph.nodes),
+                        "edge_count": len(knowledge_graph.edges),
+                        "profiled_table_count": len(profile_reports),
+                    },
+                    "interpretation": (
+                        "Strict canonical value matching only. Findings apply to the bounded output "
+                        "prefixes and candidate relationships inferred from profile metadata; skipped "
+                        "relationships were not validated because both processed tables were unavailable."
+                    ),
+                })
+        except Exception as exc:
+            report.update({
+                "status": "failed",
+                "error": f"{type(exc).__name__}: {exc}",
+            })
+            errors.append(f"__cross_table_integrity__: {type(exc).__name__}: {exc}")
+
+        report_path = audit_dir / "cross_table_integrity.json"
+        report["report_path"] = str(report_path)
+        _write_json(report_path, report)
+        print(
+            "[LANGGRAPH] cross-table integrity evaluation "
+            f"status={report['status']} validated={report['validated_relationships']} "
+            f"issues={report['issue_count']}",
+            flush=True,
+        )
+        return {
+            "cross_table_integrity": report,
+            "cross_table_integrity_path": str(report_path),
+            "errors": errors,
+        }
+
     handlers = {
         "initialize": initialize,
         "profile_dataset": profile_dataset,
@@ -649,6 +741,7 @@ def run_langgraph_dataset_workflow(
         "profile_after": profile_after,
         "evaluate_table": evaluate_table,
         "write_audit": write_audit,
+        "evaluate_cross_table_integrity": evaluate_cross_table_integrity,
     }
     checkpoint_path = guidance_dir / "checkpoints" / f"{run_id}.sqlite"
     initial_state = {
@@ -732,6 +825,8 @@ def run_langgraph_dataset_workflow(
             "preprocessing_plan": getattr(action_provider, "preferred_provider", None),
         },
         "files": results,
+        "cross_table_integrity": final_state.get("cross_table_integrity", {}),
+        "cross_table_integrity_report": final_state.get("cross_table_integrity_path", ""),
         "errors": errors,
         "selection_order": (
             final_state.get("selected_tables", [])

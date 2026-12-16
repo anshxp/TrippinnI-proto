@@ -77,6 +77,49 @@ class LangGraphDatasetIntegrationTests(unittest.TestCase):
                 self.assertEqual(dq_payload["integrity"]["issue_count"], 0)
 
 
+    def test_cross_table_integrity_runs_after_selected_tables(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            patients = root / "patients.csv"
+            admissions = root / "admissions.csv"
+            pd.DataFrame({"subject_id": [1, 2, 3]}).to_csv(patients, index=False)
+            pd.DataFrame({"subject_id": [1, 2, 999]}).to_csv(admissions, index=False)
+
+            pipeline = _Pipeline()
+            pipeline.provider.validated_responses = [
+                {"task": "file_selection", "selected_file": "patients", "rationale": "Parent table."},
+                {"task": "file_selection", "selected_file": "admissions", "rationale": "Child table."},
+            ]
+            profiles = {
+                "patients": {
+                    "columns": {"subject_id": {"semantic_type": "identifier"}},
+                    "keys": {"primary_keys": ["subject_id"], "foreign_keys": []},
+                },
+                "admissions": {
+                    "columns": {"subject_id": {"semantic_type": "identifier"}},
+                    "keys": {"primary_keys": [], "foreign_keys": ["subject_id"]},
+                },
+            }
+
+            result = run_langgraph_dataset_workflow(
+                {"patients": patients, "admissions": admissions},
+                root / "outputs",
+                pipeline=pipeline,
+                max_files=2,
+                profile_reports=profiles,
+            )
+
+            cross_table = result["cross_table_integrity"]
+            self.assertEqual(cross_table["status"], "completed")
+            self.assertEqual(cross_table["datasets_loaded"], 2)
+            self.assertGreaterEqual(cross_table["validated_relationships"], 1)
+            self.assertEqual(cross_table["fuzzy_matching_allowed"], False)
+            self.assertEqual(cross_table["issue_count"], 1)
+            self.assertTrue(Path(result["cross_table_integrity_report"]).is_file())
+            issue = cross_table["issues"][0]
+            self.assertEqual(issue["metadata"]["orphan_rows"], 1)
+            self.assertEqual(issue["metadata"]["validation_scope"], "bounded_detection_samples")
+
     def test_table_runs_iteratively_until_llm_declares_ideal(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)

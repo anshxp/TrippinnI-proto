@@ -47,6 +47,8 @@ class WorkflowState(TypedDict, total=False):
     execution_result: dict[str, Any]
     post_profile: dict[str, Any]
     evaluation_result: dict[str, Any]
+    cross_table_integrity: dict[str, Any]
+    cross_table_integrity_path: str
     audit_path: str
     errors: list[str]
     stop_reason: str
