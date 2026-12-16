@@ -591,7 +591,7 @@ def run_langgraph_dataset_workflow(
             "iteration_history": state.get("iteration_history", []),
             "readiness_status": (
                 "not_assessed"
-                if (state.get("evaluation_result") or {}).get("evaluation_gate", {}).get("evaluation_completed") is False
+                if not (state.get("evaluation_result") or {}).get("evaluation_gate", {}).get("evaluation_completed", False)
                 else (
                     ("blocked" if current_plan.get("readiness_status") == "blocked" else "needs_work")
                     if (state.get("evaluation_result") or {}).get("evaluation_gate", {}).get("correction_required")
@@ -676,6 +676,10 @@ def run_langgraph_dataset_workflow(
     for entry in final_state.get("errors", []):
         key, _, value = entry.partition(": ")
         errors[key] = value or entry
+    readiness_summary = {}
+    for item in results.values():
+        readiness = item.get("readiness_status", "not_assessed")
+        readiness_summary[readiness] = readiness_summary.get(readiness, 0) + 1
     report = {
         "workflow_version": "langgraph-iterative-preprocessing-1.1",
         "run_id": run_id,
@@ -698,6 +702,7 @@ def run_langgraph_dataset_workflow(
         ),
         "selection_history": final_state.get("selection_history", []),
         "status": "completed" if not errors else ("partial" if results else "failed"),
+        "readiness_summary": readiness_summary,
         "stop_reason": final_state.get("stop_reason", ""),
         "remaining_files": final_state.get("remaining_tables", []),
         "checkpoint_db": str(checkpoint_path),
