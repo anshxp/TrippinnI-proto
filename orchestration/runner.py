@@ -64,6 +64,7 @@ def run_langgraph_dataset_workflow(
     profile_reports: dict[str, dict] | None = None,
     pipeline=None,
     max_files: int = 5,
+    resume_run_id: str | None = None,
 ) -> dict[str, Any]:
     """Run sequential table selection and bounded iterative preprocessing per table."""
     from llm_guided.dataset_runner import (
@@ -84,7 +85,12 @@ def run_langgraph_dataset_workflow(
         raise ValueError("No source files were supplied.")
     if int(config.PREPROCESSING_MAX_ROWS) < 1:
         raise ValueError("PREPROCESSING_MAX_ROWS must be a positive integer.")
-    run_id = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ") + "_" + uuid.uuid4().hex[:8]
+    if resume_run_id is not None:
+        if not resume_run_id or any(ch not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-" for ch in resume_run_id):
+            raise ValueError("resume_run_id must contain only letters, digits, underscores, and hyphens.")
+        run_id = resume_run_id
+    else:
+        run_id = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ") + "_" + uuid.uuid4().hex[:8]
     output = Path(output_dir)
     guidance_dir = output / "guidance"
     run_root = guidance_dir / "runs" / run_id
@@ -646,8 +652,16 @@ def run_langgraph_dataset_workflow(
     }
     checkpoint_path = guidance_dir / "checkpoints" / f"{run_id}.sqlite"
     initial_state = {
+        "run_id": run_id,
         "dataset_path": str(Path(output).resolve()),
         "output_dir": str(run_root.resolve()),
+        "source_files": {name: str(Path(path).resolve()) for name, path in sorted(files.items())},
+        "run_config": {
+            "max_files": max_files,
+            "profile_max_rows": int(config.PROFILE_MAX_ROWS),
+            "preprocessing_max_rows": int(config.PREPROCESSING_MAX_ROWS),
+            "max_table_iterations": max(1, int(config.PREPROCESSING_MAX_ITERATIONS)),
+        },
         "max_files": max_files,
         "max_plan_retries": 1,
         "max_correction_attempts": 0,
@@ -658,14 +672,38 @@ def run_langgraph_dataset_workflow(
         "errors": [],
         "status": "running",
     }
+    checkpoint_config = {"configurable": {"thread_id": run_id}}
+    manifest_path = run_root / "run_manifest.json"
+    manifest = {
+        "run_id": run_id,
+        "checkpoint_db": str(checkpoint_path),
+        "source_files": initial_state["source_files"],
+        "run_config": initial_state["run_config"],
+        "status": "resumable" if resume_run_id else "running",
+    }
+    _write_json(manifest_path, manifest)
+    print(f"[LANGGRAPH] run_id={run_id}", flush=True)
     with open_sqlite_checkpointer(checkpoint_path) as checkpointer:
         graph = build_workflow_graph(handlers, checkpointer=checkpointer)
         graph_visualization = run_root / "workflow_graph.mmd"
         graph_visualization.write_text(graph.get_graph().draw_mermaid(), encoding="utf-8")
-        final_state = graph.invoke(
-            initial_state,
-            {"configurable": {"thread_id": run_id}},
-        )
+        if resume_run_id:
+            snapshot = graph.get_state(checkpoint_config)
+            if not snapshot or not snapshot.values or not snapshot.next:
+                raise ValueError(f"Run {run_id!r} has no interrupted workflow checkpoint to resume.")
+            saved_sources = snapshot.values.get("source_files") or {}
+            if saved_sources != initial_state["source_files"]:
+                raise ValueError("Resume rejected: source file paths differ from the original run.")
+            saved_config = snapshot.values.get("run_config") or {}
+            if saved_config != initial_state["run_config"]:
+                raise ValueError("Resume rejected: workflow limits/configuration differ from the original run.")
+            if snapshot.values.get("status") in {"completed", "failed"}:
+                raise ValueError(f"Run {run_id!r} is terminal and cannot be resumed.")
+            final_state = graph.invoke(None, checkpoint_config)
+        else:
+            if checkpoint_path.exists():
+                raise FileExistsError(f"Checkpoint already exists for run {run_id!r}; use resume_run_id to continue it.")
+            final_state = graph.invoke(initial_state, checkpoint_config)
 
     completed = final_state.get("completed_tables", [])
     results = {}
@@ -724,4 +762,7 @@ def run_langgraph_dataset_workflow(
     from llm_guided.dataset_runner import _write_json
     _write_json(report_path, report)
     _write_json(latest_path, report)
+    manifest["status"] = report["status"]
+    manifest["run_report"] = str(report_path)
+    _write_json(manifest_path, manifest)
     return report

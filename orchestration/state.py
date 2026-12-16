@@ -5,6 +5,8 @@ from typing import Any, TypedDict
 
 class WorkflowState(TypedDict, total=False):
     run_id: str
+    source_files: dict[str, str]
+    run_config: dict[str, Any]
     dataset_path: str
     output_dir: str
     max_files: int
