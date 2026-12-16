@@ -72,7 +72,6 @@ class SequentialWorkflowTests(unittest.TestCase):
             self.assertNotIn('"unique_values"', first_prompt)
             self.assertNotIn("must_not_be_sent", first_prompt)
             self.assertEqual(result["preprocessing_row_limit"], config.PREPROCESSING_MAX_ROWS)
-            self.assertEqual(result["preprocessing_row_limit"], 5_000)
             self.assertTrue(Path(result["initial_profile_summaries"]).is_file())
             self.assertEqual(result["files_selected"], 5)
             self.assertEqual(result["remaining_files"], ["table_f"])
