@@ -32,16 +32,19 @@ def _route_after_validation(state: WorkflowState) -> str:
     if plan.get("planner_error"):
         return "write_audit"
 
-    # A blocked plan is an explicit statement that no safe action is available.
     if plan.get("stop") is True and not plan.get("actions"):
-        if plan.get("readiness_status") == "blocked":
-            return "write_audit"
         evaluation = state.get("evaluation_result") or {}
         gate = evaluation.get("evaluation_gate") or {}
         execution = state.get("execution_result") or {}
-        # Do not let an LLM's empty "ideal" plan bypass a failed integrity gate.
-        if execution.get("status") == "completed" and not gate.get("correction_required"):
-            return "write_audit"
+        # Once a table has a completed execution, a blocked no-op plan can end
+        # the loop. On the first round, still materialize the no-op output so
+        # that before/after evaluation and downstream consumers have an artifact.
+        if execution.get("status") == "completed":
+            if plan.get("readiness_status") == "blocked":
+                return "write_audit"
+            # Do not let an LLM's empty "ideal" plan bypass a failed integrity gate.
+            if not gate.get("correction_required"):
+                return "write_audit"
 
     valid = (state.get("plan_validation") or {}).get("valid") is True
     if valid:
