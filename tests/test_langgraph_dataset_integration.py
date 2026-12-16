@@ -4,6 +4,7 @@ import unittest
 from pathlib import Path
 
 import pandas as pd
+from unittest.mock import patch
 
 from orchestration.runner import run_langgraph_dataset_workflow
 
@@ -127,6 +128,44 @@ class LangGraphDatasetIntegrationTests(unittest.TestCase):
             processed = pd.read_csv(item["processed_file"])
             self.assertIn("value__iqr_outlier_flag", processed.columns)
             self.assertTrue(processed["value__iqr_outlier_flag"].any())
+
+            proposed_plan = Path(item["preprocessing_plan"])
+            validated_plan = Path(item["validated_preprocessing_plan"])
+            self.assertTrue(proposed_plan.is_file())
+            self.assertTrue(validated_plan.is_file())
+            self.assertNotEqual(proposed_plan, validated_plan)
+
+
+    def test_preprocessing_row_cap_is_independent_of_profile_row_cap(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            source = root / "table_a.csv"
+            pd.DataFrame({
+                "record_id": [1, 2, 3, 4],
+                "value": [10.0, 20.0, 30.0, 40.0],
+            }).to_csv(source, index=False)
+
+            pipeline = _Pipeline()
+            pipeline.provider.validated_responses = [
+                {"task": "file_selection", "selected_file": "table_a", "rationale": "Select test table."}
+            ]
+            pipeline.provider.plan_responses = [
+                {"actions": [], "rationale": "No transformations required.",
+                 "stop": True, "readiness_status": "ideal", "stop_reason": "no_safe_action_required"}
+            ]
+
+            with patch("config.PREPROCESSING_MAX_ROWS", 2), patch("config.PROFILE_MAX_ROWS", 20000):
+                result = run_langgraph_dataset_workflow(
+                    {"table_a": source}, root / "outputs", pipeline=pipeline, max_files=1
+                )
+
+            item = result["files"]["table_a"]
+            processed = pd.read_csv(item["processed_file"])
+            self.assertEqual(len(processed), 2)
+            self.assertEqual(item["rows_processed"], 2)
+            self.assertEqual(item["evaluation"]["rows_before"], 2)
+            self.assertEqual(item["evaluation"]["rows_after"], 2)
+            self.assertEqual(result["preprocessing_row_limit"], 2)
 
 
 if __name__ == "__main__":
