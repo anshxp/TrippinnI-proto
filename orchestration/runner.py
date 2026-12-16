@@ -871,7 +871,8 @@ def run_langgraph_dataset_workflow(
             "validate, execute, re-profile, evaluate, then ask the LLM to stop or propose the next incremental round. "
             "Each validated round is applied locally to chunks; no LLM calls occur in the chunk loop. Iterations are "
             "bounded by PREPROCESSING_MAX_ITERATIONS. Per-table planning and preprocessing use the independent "
-            "PREPROCESSING_MAX_ROWS cap; broader dataset profiling retains PROFILE_MAX_ROWS. "
+            "PREPROCESSING_MAX_ROWS cap; broader dataset profiling scans complete source files " 
+            "and retains a deterministic uniform sample of at most PROFILE_MAX_ROWS rows. "
             "Original source files are never overwritten."
         ),
     }
