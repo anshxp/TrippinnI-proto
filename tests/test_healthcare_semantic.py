@@ -64,3 +64,28 @@ def test_missing_code_and_version_are_counted_separately_and_fractional_version_
     assert stats["missing_code_count"] == 1
     assert stats["missing_version_count"] == 1
     assert stats["missing_both_count"] == 0
+
+
+
+def test_accepts_numeric_first_icd10_pcs_procedure_codes():
+    frame = pd.DataFrame({
+        "icd_code": ["0BH17EZ", "30233N1", "3E0G76Z"],
+        "icd_version": [10, 10, 10],
+    })
+
+    result = HealthcareSemanticValidator().validate(frame, table="hosp_d_icd_procedures")
+
+    assert result.issue_count == 0
+    assert result.statistics["icd_validation"]["invalid_code_formats"] == 0
+
+
+def test_diagnosis_table_does_not_use_icd10_pcs_pattern():
+    frame = pd.DataFrame({
+        "icd_code": ["0BH17EZ"],
+        "icd_version": [10],
+    })
+
+    result = HealthcareSemanticValidator().validate(frame, table="hosp_d_icd_diagnoses")
+
+    assert result.issue_count == 1
+    assert result.issues[0].issue_type == "invalid_icd_code_format"
