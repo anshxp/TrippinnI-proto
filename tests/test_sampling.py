@@ -36,7 +36,7 @@ def test_random_priority_sample_is_reproducible_and_chunk_boundary_independent()
     pd.testing.assert_frame_equal(first.dataframe(), second.dataframe())
 
 
-def test_csv_profile_sample_scans_full_file_and_preserves_code_lexemes(tmp_path):
+def test_csv_profile_sample_reads_only_first_prefix_and_preserves_code_lexemes(tmp_path):
     source = tmp_path / "codes.csv"
     frame = pd.DataFrame({
         "row_id": range(250),
@@ -44,37 +44,29 @@ def test_csv_profile_sample_scans_full_file_and_preserves_code_lexemes(tmp_path)
     })
     frame.to_csv(source, index=False)
 
-    sample, metadata = read_profile_sample(
-        source, rows=25, seed=7, chunksize=31
-    )
+    sample, metadata = read_profile_sample(source, rows=25, seed=7, chunksize=31)
 
     assert len(sample) == 25
-    assert metadata["source_rows_scanned"] == 250
-    assert metadata["source_scope"] == "entire_input_stream"
-    assert metadata["source_order_bias_reduced"] is True
+    assert metadata["source_rows_scanned"] == 25
+    assert metadata["source_scope"] == "first_25_source_rows"
+    assert metadata["representative_sample"] is False
+    assert sample["row_id"].tolist() == list(range(25))
     assert sample["icd_code"].str.len().eq(5).all()
-    assert sample["row_id"].max() > 100
 
 
-def test_streaming_profiler_returns_sample_from_full_stream(monkeypatch):
+def test_streaming_profiler_receives_only_bounded_prefix(monkeypatch):
     import config
 
     monkeypatch.setattr(config, "MAX_ROWS_FOR_DETECTION", 20)
     engine = DatasetProfilerEngine()
     monkeypatch.setattr(engine.writer, "save", lambda *args, **kwargs: None)
-    first = pd.DataFrame({"row_id": range(0, 100), "value": range(0, 100)})
-    second = pd.DataFrame({"row_id": range(100, 200), "value": range(100, 200)})
-    third = pd.DataFrame({"row_id": range(200, 300), "value": range(200, 300)})
+    bounded = pd.DataFrame({"row_id": range(30), "value": range(30)})
 
     report, sample = engine.profile_chunks(
-        "full_stream_sampling",
-        [first, second, third],
-        sample_size=30,
-        sample_seed=17,
+        "bounded_prefix_sampling", [bounded], sample_size=30, sample_seed=17
     )
 
     assert sample is not None
     assert len(sample) == 30
-    assert sample["row_id"].max() > 100
-    assert report["dataset"]["sampling"]["source_rows_scanned"] == 300
-    assert report["dataset"]["sampling"]["sampling_design"] == "uniform_without_replacement"
+    assert sample["row_id"].tolist() == list(range(30))
+    assert report["dataset"]["sampling"]["source_rows_scanned"] == 30

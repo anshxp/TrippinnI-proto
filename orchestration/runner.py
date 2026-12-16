@@ -844,6 +844,8 @@ def run_langgraph_dataset_workflow(
         "files_selected": len(final_state.get("selected_tables", [])),
         "schema_map": str(run_root / "global_schema_map.json"),
         "initial_profile_summaries": str(profile_dir / "initial_profile_summaries.json"),
+        "source_row_scope": "first_20,000_rows",
+        "profiling_row_limit": config.PROFILE_MAX_ROWS,
         "preprocessing_row_limit": config.PREPROCESSING_MAX_ROWS,
         "provider_preferences": {
             "table_selection": getattr(selector.provider, "preferred_provider", None),
@@ -871,8 +873,8 @@ def run_langgraph_dataset_workflow(
             "validate, execute, re-profile, evaluate, then ask the LLM to stop or propose the next incremental round. "
             "Each validated round is applied locally to chunks; no LLM calls occur in the chunk loop. Iterations are "
             "bounded by PREPROCESSING_MAX_ITERATIONS. Per-table planning and preprocessing use the independent "
-            "PREPROCESSING_MAX_ROWS cap; broader dataset profiling scans complete source files " 
-            "and retains a deterministic uniform sample of at most PROFILE_MAX_ROWS rows. "
+            "PREPROCESSING_MAX_ROWS cap; all dataset profiling reads are limited to the first 20,000 source rows "  
+            "and use the bounded source-order prefix rather than a full-file representative sample. " 
             "Original source files are never overwritten."
         ),
     }

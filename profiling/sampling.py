@@ -1,4 +1,4 @@
-"""Deterministic, bounded-memory sampling across a complete input stream."""
+"""Deterministic, bounded-memory sampling within a caller-bounded input stream."""
 from __future__ import annotations
 
 import numpy as np
@@ -72,8 +72,8 @@ class DeterministicReservoirSampler:
             "seed": self.seed,
             "sample_size": len(self._sample),
             "source_rows_scanned": self.rows_seen,
-            "source_scope": "entire_input_stream",
-            "sampling_design": "uniform_without_replacement",
+            "source_scope": "provided_input_stream",
+            "sampling_design": "uniform_without_replacement_within_provided_scope",
             "source_order_bias_reduced": True,
             "rare_subgroups_may_be_underrepresented": True,
             "memory_bound": "one_input_chunk_plus_sample",

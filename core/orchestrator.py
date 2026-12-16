@@ -107,12 +107,11 @@ class Orchestrator:
                 continue
 
             if hasattr(loader, "get_dataframe_chunks"):
-                # Stream the complete source for aggregate profiling.
-                # Only the deterministic representative sample is retained
-                # in memory for downstream quality detection.
+                # Profile and detect quality issues only within the deterministic
+                # first PROFILE_MAX_ROWS source rows.
                 source_path = self._get_source_path(loader, table)
                 file_size_mb = source_path.stat().st_size / (1024 ** 2)
-                profile_row_limit = None
+                profile_row_limit = config.PROFILE_MAX_ROWS
 
                 print()
                 print("-" * 78)
@@ -122,10 +121,9 @@ class Orchestrator:
                 )
                 print(f"  Source: {source_path}")
                 print(f"  File size: {file_size_mb:,.1f} MB")
-                print("  Profiling scope: full source file (streaming)")
-                print(f"  Representative sample limit: {config.PROFILE_MAX_ROWS:,} rows")
+                print(f"  Profiling scope: first {profile_row_limit:,} source rows (or all rows if shorter)")
                 print(f"  Chunk size: {config.CSV_CHUNK_SIZE:,} rows")
-                print("  Stage: full-file streaming + representative sampling + profiling")
+                print("  Stage: bounded first-20k streaming + profiling")
 
                 chunks = loader.get_dataframe_chunks(
                     table,
