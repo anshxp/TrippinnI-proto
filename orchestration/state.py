@@ -29,6 +29,7 @@ class WorkflowState(TypedDict, total=False):
     current_table_profile: dict[str, Any]
     before_profile: dict[str, Any]
     before_profile_path: str
+    profile_sampling: dict[str, Any]
     post_profile_path: str
     plan_path: str
     validated_plan_path: str
