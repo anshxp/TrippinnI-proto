@@ -20,7 +20,7 @@ class LangGraphCheckpointResumeTests(unittest.TestCase):
                 calls["profile_dataset"] += 1
                 if calls["profile_dataset"] == 1:
                     raise RuntimeError("simulated interruption after initialize checkpoint")
-                return {"profiled": True}
+                return {"schema_map_path": "resume-test-profiled"}
 
             def stop_selection(state):
                 return {"current_table": "STOP"}
@@ -52,7 +52,7 @@ class LangGraphCheckpointResumeTests(unittest.TestCase):
 
             self.assertEqual(calls["initialize"], 1)
             self.assertEqual(calls["profile_dataset"], 2)
-            self.assertTrue(final_state["profiled"])
+            self.assertEqual(final_state["schema_map_path"], "resume-test-profiled")
             self.assertEqual(final_state["run_id"], "resume-test")
 
 

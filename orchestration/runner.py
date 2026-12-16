@@ -90,7 +90,7 @@ def run_langgraph_dataset_workflow(
             raise ValueError("resume_run_id must contain only letters, digits, underscores, and hyphens.")
         run_id = resume_run_id
     else:
-        run_id = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ") + "_" + uuid.uuid4().hex[:8]
+        run_id = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ") + "_" + uuid.uuid4().hex[:8]
     output = Path(output_dir)
     guidance_dir = output / "guidance"
     run_root = guidance_dir / "runs" / run_id
