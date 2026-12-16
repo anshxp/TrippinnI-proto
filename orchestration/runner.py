@@ -681,6 +681,8 @@ def run_langgraph_dataset_workflow(
         "run_config": initial_state["run_config"],
         "status": "resumable" if resume_run_id else "running",
     }
+    if not resume_run_id and checkpoint_path.exists():
+        raise FileExistsError(f"Checkpoint already exists for run {run_id!r}; use resume_run_id to continue it.")
     _write_json(manifest_path, manifest)
     print(f"[LANGGRAPH] run_id={run_id}", flush=True)
     with open_sqlite_checkpointer(checkpoint_path) as checkpointer:
@@ -701,8 +703,6 @@ def run_langgraph_dataset_workflow(
                 raise ValueError(f"Run {run_id!r} is terminal and cannot be resumed.")
             final_state = graph.invoke(None, checkpoint_config)
         else:
-            if checkpoint_path.exists():
-                raise FileExistsError(f"Checkpoint already exists for run {run_id!r}; use resume_run_id to continue it.")
             final_state = graph.invoke(initial_state, checkpoint_config)
 
     completed = final_state.get("completed_tables", [])
