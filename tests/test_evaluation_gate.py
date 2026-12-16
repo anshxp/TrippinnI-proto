@@ -75,6 +75,17 @@ class EvaluationGateTests(unittest.TestCase):
         self.assertEqual(_route_after_validation(state), "approve_plan")
         self.assertEqual(_route_after_evaluation(state), "plan_table")
 
+    def test_first_round_blocked_noop_materializes_output_then_stops(self):
+        state = {
+            "preprocessing_plan": {"stop": True, "actions": [],
+                                   "readiness_status": "blocked"},
+            "plan_validation": {"valid": True},
+            "execution_result": {},
+        }
+        self.assertEqual(_route_after_validation(state), "approve_plan")
+        state["execution_result"] = {"status": "completed"}
+        self.assertEqual(_route_after_validation(state), "write_audit")
+
     def test_unresolved_regression_at_iteration_limit_goes_to_audit(self):
         state = {
             "execution_result": {"status": "completed"},
