@@ -1,8 +1,8 @@
 from __future__ import annotations
 
-import random
-
 import pandas as pd
+
+from profiling.sampling import DeterministicReservoirSampler
 
 import config
 from profiling.dataset_profiler import DatasetProfiler
@@ -82,7 +82,7 @@ class DatasetProfilerEngine:
         sample_size: int | None = None,
         sample_seed: int = 42,
     ):
-        """Stream profile stats and fuzzy duplicate candidates with bounded sampling.
+        """Stream full-file profile stats and retain a deterministic representative sample.
 
         Exact duplicate counts remain disk-backed in DatasetProfiler. Fuzzy
         matching always uses at most MAX_ROWS_FOR_DETECTION rows, independently
@@ -106,9 +106,7 @@ class DatasetProfilerEngine:
         )
         reservoir_size = max(fuzzy_sample_size, requested_sample_size)
 
-        reservoir: list = []
-        rows_seen = 0
-        rng = random.Random(sample_seed)
+        sampler = DeterministicReservoirSampler(reservoir_size, seed=sample_seed)
 
         try:
             for chunk in chunks:
@@ -116,20 +114,16 @@ class DatasetProfilerEngine:
                 self.columns.update_streaming(column_state, chunk)
                 self.memory.update_streaming(memory_state, chunk)
                 self.keys.update_streaming(key_state, chunk)
-                rows_seen = self._update_reservoir(
-                    reservoir, rows_seen, chunk, reservoir_size, rng
-                )
+                sampler.update(chunk)
 
             dataset_profile = self.dataset.finalize_streaming(dataset_state)
             column_profiles = self.columns.finalize_streaming(column_state)
             memory_profile = self.memory.finalize_streaming(memory_state)
             key_profile = self.keys.finalize_streaming(key_state)
 
-            reservoir_dataframe = (
-                pd.DataFrame(reservoir).reset_index(drop=True)
-                if reservoir
-                else pd.DataFrame()
-            )
+            reservoir_dataframe = sampler.dataframe()
+            rows_seen = sampler.rows_seen
+            dataset_profile["sampling"] = sampler.metadata()
 
             # Fuzzy profiling is independently capped. A larger explicitly
             # requested return sample must not increase fuzzy matching workload.
@@ -174,41 +168,3 @@ class DatasetProfilerEngine:
             self.dataset._cleanup(dataset_state)
             raise
 
-    @staticmethod
-    def _update_reservoir(reservoir, rows_seen, chunk, size, rng):
-        """Bounded, chunk-level reservoir approximation for profile samples."""
-        if size <= 0:
-            raise ValueError("reservoir size must be positive")
-
-        if len(reservoir) < size:
-            needed = size - len(reservoir)
-            take = min(needed, len(chunk))
-            reservoir.extend(row for _, row in chunk.iloc[:take].iterrows())
-            rows_seen += take
-            chunk = chunk.iloc[take:]
-
-        remaining = len(chunk)
-        if remaining == 0:
-            return rows_seen
-
-        # Chunk-level approximation to Algorithm R: the whole remainder of
-        # this chunk receives its average inclusion probability. It avoids a
-        # Python loop over every source row, but is not exact Algorithm R.
-        inclusion_prob = size / max(rows_seen + remaining, 1)
-        num_replacements = min(
-            remaining,
-            size,
-            round(inclusion_prob * remaining),
-        )
-
-        if num_replacements > 0:
-            selected = chunk.sample(
-                n=num_replacements,
-                random_state=rng.randint(0, 2**31 - 1),
-            )
-            slots = rng.sample(range(size), num_replacements)
-            for slot, (_, row) in zip(slots, selected.iterrows()):
-                reservoir[slot] = row
-
-        rows_seen += remaining
-        return rows_seen
