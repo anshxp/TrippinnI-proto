@@ -146,6 +146,14 @@ class Orchestrator:
                     sample_size=config.PROFILE_MAX_ROWS,
                     sample_seed=config.DETECTION_SAMPLE_SEED,
                 )
+                sampling_details = (report.get("dataset") or {}).get("sampling")
+                if isinstance(sampling_details, dict):
+                    sampling_details.update({
+                        "source_scope": (
+                            f"first_{profile_row_limit}_source_rows_or_all_if_shorter"
+                        ),
+                        "representative_sample": False,
+                    })
                 profile_elapsed = time.monotonic() - profile_started
                 self.profiles[table] = report
 
