@@ -26,6 +26,15 @@ class EvaluationGateTests(unittest.TestCase):
         self.assertTrue(gate["correction_required"])
         self.assertFalse(gate["convergence_allowed"])
 
+    def test_severity_aggregate_detects_material_issue_beyond_truncated_details(self):
+        gate = _derive_evaluation_gate({
+            "status": "completed",
+            "integrity": {"issues": [], "severity_counts": {"HIGH": 1, "CRITICAL": 0}},
+            "semantic_issue_count_delta": {},
+        })
+        self.assertTrue(gate["correction_required"])
+        self.assertEqual(gate["material_integrity_issue_count"], 1)
+
     def test_new_semantic_issue_requires_correction(self):
         gate = _derive_evaluation_gate({
             "status": "completed",
