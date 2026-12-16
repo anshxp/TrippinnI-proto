@@ -23,11 +23,13 @@ class WorkflowState(TypedDict, total=False):
     max_table_iterations: int
     table_iteration: int
     iteration_history: list[dict[str, Any]]
+    selection_history: list[dict[str, Any]]
     current_table_profile: dict[str, Any]
     before_profile: dict[str, Any]
     before_profile_path: str
     post_profile_path: str
     plan_path: str
+    validated_plan_path: str
     selection_provider: str
     selection_model: str
     schema_map_path: str
