@@ -6,7 +6,8 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
-from preprocessing.csv_io import read_csv_prefix
+from preprocessing.csv_io import code_column_dtypes, read_csv_prefix
+from profiling.sampling import DeterministicReservoirSampler
 from typing import Any
 
 import pandas as pd
@@ -32,6 +33,46 @@ def read_prefix(path: str | Path, rows: int = PREFIX_ROWS) -> pd.DataFrame:
     raise ValueError(f"Unsupported source format: {source.name}")
 
 
+
+def read_profile_sample(
+    path: str | Path,
+    rows: int = PREFIX_ROWS,
+    *,
+    seed: int = config.DETECTION_SAMPLE_SEED,
+    chunksize: int | None = None,
+) -> tuple[pd.DataFrame, dict[str, Any]]:
+    """Scan the complete source and return a deterministic uniform sample.
+
+    This is separate from read_prefix(), which remains the bounded,
+    source-order scope used for execution-aligned evaluation.
+    """
+    source = Path(path)
+    if rows <= 0:
+        raise ValueError("rows must be positive")
+    chunk_rows = int(chunksize or config.CSV_CHUNK_SIZE)
+    if chunk_rows <= 0:
+        raise ValueError("chunksize must be positive")
+    suffixes = "".join(source.suffixes).lower()
+    if suffixes.endswith((".csv", ".csv.gz")):
+        chunks = pd.read_csv(
+            source,
+            chunksize=chunk_rows,
+            low_memory=False,
+            dtype=code_column_dtypes(source),
+        )
+    elif source.suffix.lower() == ".json":
+        chunks = pd.read_json(source, lines=True, chunksize=chunk_rows)
+    else:
+        raise ValueError(f"Unsupported source format: {source.name}")
+
+    sampler = DeterministicReservoirSampler(rows, seed=seed)
+    for chunk in chunks:
+        sampler.update(chunk)
+    metadata = sampler.metadata()
+    metadata["source_file"] = str(source.resolve())
+    return sampler.dataframe(), metadata
+
+
 def read_schema_columns(path: str | Path) -> list[str]:
     source = Path(path)
     suffixes = "".join(source.suffixes).lower()
@@ -51,7 +92,12 @@ def build_global_schema_map(files: dict[str, str | Path]) -> dict[str, Any]:
     ]}
 
 
-def _profile_prefix(table: str, frame: pd.DataFrame, stage: str) -> dict[str, Any]:
+def _profile_prefix(
+    table: str,
+    frame: pd.DataFrame,
+    stage: str,
+    sampling_metadata: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     columns = {}
     count = len(frame)
     for name in frame.columns:
@@ -77,8 +123,21 @@ def _profile_prefix(table: str, frame: pd.DataFrame, stage: str) -> dict[str, An
     return {
         "report_version": "sequential-profile-1.0",
         "stage": stage,
-        "dataset": {"table_name": table, "source_rows_inspected": count,
-                    "sampling": f"first_{PREFIX_ROWS}_source_rows_or_all_if_shorter"},
+        "dataset": {
+            "table_name": table,
+            "source_rows_inspected": count,
+            "sampling": (
+                sampling_metadata.get("method")
+                if sampling_metadata else "deterministic_source_prefix"
+            ),
+            "sampling_details": sampling_metadata or {
+                "method": "deterministic_source_prefix",
+                "sample_size": count,
+                "source_rows_scanned": count,
+                "source_scope": "bounded_prefix",
+                "representative_sample": False,
+            },
+        },
         "columns": columns,
     }
 
