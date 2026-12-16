@@ -51,7 +51,7 @@ def test_csv_profile_sample_scans_full_file_and_preserves_code_lexemes(tmp_path)
     assert len(sample) == 25
     assert metadata["source_rows_scanned"] == 250
     assert metadata["source_scope"] == "entire_input_stream"
-    assert metadata["representative_sample"] is True
+    assert metadata["source_order_bias_reduced"] is True
     assert sample["icd_code"].str.len().eq(5).all()
     assert sample["row_id"].max() > 100
 
