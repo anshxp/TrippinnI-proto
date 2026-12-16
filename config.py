@@ -46,8 +46,9 @@ PREPROCESSING_INCLUDE_CONNECTED_TABLES = os.getenv("TRIPPINNI_PREPROCESSING_INCL
 PREPROCESSING_ROW_COUNT_CHUNK_SIZE = int(os.getenv("TRIPPINNI_PREPROCESSING_ROW_COUNT_CHUNK_SIZE", "100000"))
 
 # Prototype profiling configuration.
-# All profiling stages inspect only the deterministic first 20,000 source rows
-# per file (or all rows when the file contains fewer than 20,000).
+# PROFILE_MAX_ROWS controls the retained deterministic sample size. Streaming
+# profilers scan the full source; LangGraph before/after execution evaluation
+# remains aligned to PREPROCESSING_MAX_ROWS.
 PROFILE_MAX_ROWS = int(os.getenv("TRIPPINNI_PROFILE_MAX_ROWS", "20000"))
 
 # Retained for explicit small-file row-count operations; capped profiling
