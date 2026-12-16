@@ -5,6 +5,8 @@ from pathlib import Path
 
 import pandas as pd
 
+import config
+
 from llm_guided.dataset_runner import run_dataset_llm_guidance
 
 
@@ -69,7 +71,8 @@ class SequentialWorkflowTests(unittest.TestCase):
             self.assertNotIn('"null_count"', first_prompt)
             self.assertNotIn('"unique_values"', first_prompt)
             self.assertNotIn("must_not_be_sent", first_prompt)
-            self.assertEqual(result["preprocessing_row_limit"], 20_000)
+            self.assertEqual(result["preprocessing_row_limit"], config.PREPROCESSING_MAX_ROWS)
+            self.assertEqual(result["preprocessing_row_limit"], 5_000)
             self.assertTrue(Path(result["initial_profile_summaries"]).is_file())
             self.assertEqual(result["files_selected"], 5)
             self.assertEqual(result["remaining_files"], ["table_f"])
