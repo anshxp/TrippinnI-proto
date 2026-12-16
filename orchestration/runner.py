@@ -200,7 +200,7 @@ def run_langgraph_dataset_workflow(
 
     def profile_table(state):
         table = state["current_table"]
-        frame = read_prefix(state["current_source_path"], config.PREPROCESSING_MAX_ROWS)
+        frame = read_prefix(state["current_source_path"], config.PROFILE_MAX_ROWS)
         before = _profile_prefix(table, frame, "before_preprocessing")
         profile_path = profile_dir / f"{table}_before_profile.json"
         _write_json(profile_path, before)
@@ -218,7 +218,7 @@ def run_langgraph_dataset_workflow(
     def plan_table(state):
         table = state["current_table"]
         working_path = state.get("current_working_path") or state["current_source_path"]
-        frame = read_prefix(working_path, config.PREPROCESSING_MAX_ROWS)
+        frame = read_prefix(working_path, config.PROFILE_MAX_ROWS)
         attempt = int(state.get("plan_attempts", 0)) + 1
         previous_validation = state.get("plan_validation") or {}
         evaluation = state.get("evaluation_result") or {}
@@ -297,7 +297,7 @@ def run_langgraph_dataset_workflow(
 
     def validate_plan(state):
         table = state["current_table"]
-        frame = read_prefix(state.get("current_working_path") or state["current_source_path"], config.PREPROCESSING_MAX_ROWS)
+        frame = read_prefix(state.get("current_working_path") or state["current_source_path"], config.PROFILE_MAX_ROWS)
         plan = state.get("preprocessing_plan") or {}
         if plan.get("planner_error"):
             result = {
@@ -437,14 +437,11 @@ def run_langgraph_dataset_workflow(
         after_columns = after.get("columns", {})
         evaluation = {
             "execution_status": execution.get("status", "unknown"),
-            "rows_before": (before.get("dataset") or {}).get("source_rows_inspected"),
-            "rows_after": (after.get("dataset") or {}).get("source_rows_inspected"),
+            "rows_before": None,
+            "rows_after": None,
             "column_count_before": len(before_columns),
             "column_count_after": len(after_columns),
-            "row_count_preserved": (
-                (before.get("dataset") or {}).get("source_rows_inspected")
-                == (after.get("dataset") or {}).get("source_rows_inspected")
-            ),
+            "row_count_preserved": None,
             "correction_required": False,
             "iteration": int(state.get("table_iteration", 0)),
             "max_iterations": int(config.PREPROCESSING_MAX_ITERATIONS),
@@ -468,6 +465,9 @@ def run_langgraph_dataset_workflow(
         try:
             source_frame = read_prefix(source_path, config.PREPROCESSING_MAX_ROWS)
             processed_frame = read_prefix(processed_path, config.PREPROCESSING_MAX_ROWS)
+            evaluation["rows_before"] = len(source_frame)
+            evaluation["rows_after"] = len(processed_frame)
+            evaluation["row_count_preserved"] = len(source_frame) == len(processed_frame)
 
             integrity = PreprocessingIntegrityEvaluator().evaluate(
                 source_frame, processed_frame, table=table
