@@ -31,10 +31,18 @@ def _route_after_validation(state: WorkflowState) -> str:
     plan = state.get("preprocessing_plan") or {}
     if plan.get("planner_error"):
         return "write_audit"
+
+    # A blocked plan is an explicit statement that no safe action is available.
     if plan.get("stop") is True and not plan.get("actions"):
-        execution = state.get("execution_result") or {}
-        if execution.get("status") == "completed":
+        if plan.get("readiness_status") == "blocked":
             return "write_audit"
+        evaluation = state.get("evaluation_result") or {}
+        gate = evaluation.get("evaluation_gate") or {}
+        execution = state.get("execution_result") or {}
+        # Do not let an LLM's empty "ideal" plan bypass a failed integrity gate.
+        if execution.get("status") == "completed" and not gate.get("correction_required"):
+            return "write_audit"
+
     valid = (state.get("plan_validation") or {}).get("valid") is True
     if valid:
         return "approve_plan"
@@ -51,11 +59,20 @@ def _route_after_evaluation(state: WorkflowState) -> str:
     execution = state.get("execution_result") or {}
     if execution.get("status") != "completed":
         return "write_audit"
+
+    evaluation = state.get("evaluation_result") or {}
+    gate = evaluation.get("evaluation_gate") or {}
+    if not gate.get("evaluation_completed"):
+        return "write_audit"
+
+    iteration = int(state.get("table_iteration", 0))
+    maximum = int(state.get("max_table_iterations", 1))
+    if gate.get("correction_required"):
+        return "plan_table" if iteration < maximum else "write_audit"
+
     plan = state.get("preprocessing_plan") or {}
     if plan.get("stop") is True or not plan.get("actions"):
         return "write_audit"
-    iteration = int(state.get("table_iteration", 0))
-    maximum = int(state.get("max_table_iterations", 1))
     return "plan_table" if iteration < maximum else "write_audit"
 
 
