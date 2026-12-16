@@ -232,6 +232,9 @@ def run_langgraph_dataset_workflow(
             "column_count_after": evaluation.get("column_count_after"),
             "integrity_issue_count": integrity.get("issue_count"),
             "integrity_summary": integrity.get("summary"),
+            "integrity_severity_counts": integrity.get("severity_counts", {}),
+            "integrity_issue_type_counts": integrity.get("issue_type_counts", {}),
+            "evaluation_gate": evaluation.get("evaluation_gate", {}),
             "semantic_issue_count_delta": dq.get("semantic_issue_count_delta", {}),
             "data_quality_status": dq.get("status", "unknown"),
         }
@@ -496,10 +499,14 @@ def run_langgraph_dataset_workflow(
                 payload = result.to_dict()
                 all_issues = payload.get("issues", [])
                 severity_counts = {}
+                issue_type_counts = {}
                 for issue in result.issues:
                     severity = str(getattr(issue, "severity", "UNKNOWN")).upper()
                     severity_counts[severity] = severity_counts.get(severity, 0) + 1
+                    issue_type = str(getattr(issue, "issue_type", "unknown"))
+                    issue_type_counts[issue_type] = issue_type_counts.get(issue_type, 0) + 1
                 payload["severity_counts"] = severity_counts
+                payload["issue_type_counts"] = issue_type_counts
                 payload["total_issue_details"] = len(all_issues)
                 payload["issues_truncated"] = len(all_issues) > issue_limit
                 payload["issues"] = all_issues[:issue_limit]
