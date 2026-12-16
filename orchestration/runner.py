@@ -32,13 +32,18 @@ def _derive_evaluation_gate(data_quality: dict[str, Any]) -> dict[str, Any]:
     integrity = data_quality.get("integrity") or {}
     material = [issue for issue in (integrity.get("issues") or [])
                 if str(issue.get("severity", "")).upper() in {"HIGH", "CRITICAL"}]
+    severity_counts = integrity.get("severity_counts") or {}
+    material_issue_count = int(severity_counts.get("HIGH", 0)) + int(severity_counts.get("CRITICAL", 0))
+    if not severity_counts:
+        material_issue_count = len(material)
     semantic_delta = data_quality.get("semantic_issue_count_delta") or {}
     new_semantic = {name: int(counts.get("count_delta", 0))
                     for name, counts in semantic_delta.items()
                     if int(counts.get("count_delta", 0)) > 0}
-    correction_required = bool(material or new_semantic)
+    correction_required = bool(material_issue_count or new_semantic)
     return {
         "status": "regression_detected" if correction_required else "clear",
+        "material_integrity_issue_count": material_issue_count,
         "evaluation_completed": True,
         "correction_required": correction_required,
         "convergence_allowed": not correction_required,
@@ -77,6 +82,8 @@ def run_langgraph_dataset_workflow(
         raise ValueError("max_files must be positive")
     if not files:
         raise ValueError("No source files were supplied.")
+    if int(config.PREPROCESSING_MAX_ROWS) < 1:
+        raise ValueError("PREPROCESSING_MAX_ROWS must be a positive integer.")
     run_id = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ") + "_" + uuid.uuid4().hex[:8]
     output = Path(output_dir)
     guidance_dir = output / "guidance"
@@ -195,7 +202,7 @@ def run_langgraph_dataset_workflow(
         table = state["current_table"]
         frame = read_prefix(state["current_source_path"], config.PREPROCESSING_MAX_ROWS)
         before = _profile_prefix(table, frame, "before_preprocessing")
-        profile_path = profile_dir / f"{table}_before_profile_20k.json"
+        profile_path = profile_dir / f"{table}_before_profile.json"
         _write_json(profile_path, before)
         planning_profile = profile_dataframe(frame)
         del frame
@@ -488,6 +495,11 @@ def run_langgraph_dataset_workflow(
             def compact_detector_result(result, issue_limit=100):
                 payload = result.to_dict()
                 all_issues = payload.get("issues", [])
+                severity_counts = {}
+                for issue in result.issues:
+                    severity = str(getattr(issue, "severity", "UNKNOWN")).upper()
+                    severity_counts[severity] = severity_counts.get(severity, 0) + 1
+                payload["severity_counts"] = severity_counts
                 payload["total_issue_details"] = len(all_issues)
                 payload["issues_truncated"] = len(all_issues) > issue_limit
                 payload["issues"] = all_issues[:issue_limit]
