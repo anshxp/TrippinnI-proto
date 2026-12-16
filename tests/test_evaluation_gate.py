@@ -65,6 +65,7 @@ class EvaluationGateTests(unittest.TestCase):
             "execution_result": {"status": "completed"},
             "preprocessing_plan": {"stop": True, "actions": [],
                                    "readiness_status": "ideal"},
+            "plan_validation": {"valid": True},
             "evaluation_result": {"evaluation_gate": {
                 "evaluation_completed": True, "correction_required": True
             }},
