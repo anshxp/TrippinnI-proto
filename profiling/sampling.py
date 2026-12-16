@@ -74,6 +74,7 @@ class DeterministicReservoirSampler:
             "source_rows_scanned": self.rows_seen,
             "source_scope": "entire_input_stream",
             "sampling_design": "uniform_without_replacement",
-            "representative_sample": True,
+            "source_order_bias_reduced": True,
+            "rare_subgroups_may_be_underrepresented": True,
             "memory_bound": "one_input_chunk_plus_sample",
         }
