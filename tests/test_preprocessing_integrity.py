@@ -27,7 +27,7 @@ def test_detects_temporal_order_violations():
     result = PreprocessingIntegrityEvaluator().evaluate(source, processed, table="admissions")
 
     issue = next(i for i in result.issues if i.issue_type == "temporal_order_violation")
-    assert issue.metadata["violating_rows"] == 1
+    assert issue.metadata["newly_introduced_violations"] == 1
 
 
 def test_detects_identifier_dtype_drift_without_value_change():
