@@ -34,3 +34,4 @@ jobs:
           python -m unittest discover -s tests -p 'test_healthcare_quality_score.py' -v
           python -m unittest discover -s tests -p 'test_csv_code_ingestion.py' -v
           python -m unittest discover -s tests -p 'test_cross_table_integrity.py' -v
+          python -m unittest discover -s tests -p 'test_evaluation_gate.py' -v
