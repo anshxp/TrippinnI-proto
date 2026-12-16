@@ -77,6 +77,7 @@ def run_langgraph_dataset_workflow(
         _select_next_file,
         _write_json,
         read_prefix,
+        read_profile_sample,
         build_global_schema_map,
     )
     from llm_guided.pipeline import LLMGuidedPipeline
@@ -209,8 +210,12 @@ def run_langgraph_dataset_workflow(
 
     def profile_table(state):
         table = state["current_table"]
-        frame = read_prefix(state["current_source_path"], config.PROFILE_MAX_ROWS)
-        before = _profile_prefix(table, frame, "before_preprocessing")
+        frame, sampling_metadata = read_profile_sample(
+            state["current_source_path"], config.PROFILE_MAX_ROWS
+        )
+        before = _profile_prefix(
+            table, frame, "before_preprocessing", sampling_metadata
+        )
         profile_path = profile_dir / f"{table}_before_profile.json"
         _write_json(profile_path, before)
         planning_profile = profile_dataframe(frame)
@@ -222,12 +227,24 @@ def run_langgraph_dataset_workflow(
             "iteration_history": [],
             "before_profile": before,
             "before_profile_path": str(profile_path),
+            "profile_sampling": sampling_metadata,
         }
 
     def plan_table(state):
         table = state["current_table"]
         working_path = state.get("current_working_path") or state["current_source_path"]
-        frame = read_prefix(working_path, config.PROFILE_MAX_ROWS)
+        if (
+            int(state.get("table_iteration", 0)) == 0
+            and working_path == state["current_source_path"]
+        ):
+            frame = None
+            planning_profile = state.get("current_table_profile") or {}
+            sampling_metadata = state.get("profile_sampling") or {}
+        else:
+            frame, sampling_metadata = read_profile_sample(
+                working_path, config.PROFILE_MAX_ROWS
+            )
+            planning_profile = profile_dataframe(frame)
         attempt = int(state.get("plan_attempts", 0)) + 1
         previous_validation = state.get("plan_validation") or {}
         evaluation = state.get("evaluation_result") or {}
@@ -270,13 +287,14 @@ def run_langgraph_dataset_workflow(
             try:
                 plan = generate_table_plan(
                     action_provider,
-                    profile_dataframe(frame),
+                    planning_profile,
                     specs,
                     max_actions=3,
                     validation_feedback=feedback,
                     context_metadata={
                         "target_table": table,
                         "global_schema_map": state.get("global_schema_map", {}),
+                        "profile_sampling": sampling_metadata,
                         "iteration": int(state.get("table_iteration", 0)) + 1,
                         "max_iterations": int(config.PREPROCESSING_MAX_ITERATIONS),
                         "preprocessing_objective": "Make the inspected table analysis-ready by addressing only evidenced, safely addressable data-quality issues while preserving identifiers, source clinical values, temporal structure, repeated measurements, and row semantics. Prefer diagnostic flags over destructive changes. Imputation remains disabled unless explicitly enabled and approved.",
@@ -290,7 +308,8 @@ def run_langgraph_dataset_workflow(
                     "stop": True,
                     "planner_error": f"{type(exc).__name__}: {exc}",
                 }
-        del frame
+        if frame is not None:
+            del frame
         if not plan.get("actions"):
             plan["stop"] = True
             plan.setdefault("readiness_status", "blocked" if plan.get("planner_error") else "not_assessed")
@@ -309,8 +328,12 @@ def run_langgraph_dataset_workflow(
 
     def validate_plan(state):
         table = state["current_table"]
-        frame = read_prefix(state.get("current_working_path") or state["current_source_path"], config.PROFILE_MAX_ROWS)
-        plan = state.get("preprocessing_plan") or {}
+        frame, validation_sampling = read_profile_sample(
+            state.get("current_working_path") or state["current_source_path"],
+            config.PROFILE_MAX_ROWS,
+        )
+        plan = dict(state.get("preprocessing_plan") or {})
+        plan["validation_sampling"] = validation_sampling
         if plan.get("planner_error"):
             result = {
                 "valid": False,
@@ -457,6 +480,8 @@ def run_langgraph_dataset_workflow(
             "correction_required": False,
             "iteration": int(state.get("table_iteration", 0)),
             "max_iterations": int(config.PREPROCESSING_MAX_ITERATIONS),
+            "evaluation_scope": "same_bounded_source_order_prefix_before_and_after",
+            "evaluation_row_limit": int(config.PREPROCESSING_MAX_ROWS),
             "note": "The LLM reviews the latest profile and evaluation before deciding whether another bounded refinement round is justified. Clinical validity and statistical imputation quality require separate task-specific evaluation.",
         }
 
