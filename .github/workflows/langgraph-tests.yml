@@ -8,6 +8,7 @@ on:
     branches:
       - LLM-guided-repeated-actions
       - langgraph-integration
+      - fix/ehr-integrity-and-convergence
 
 jobs:
   langgraph-tests:
