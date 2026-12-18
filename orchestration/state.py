@@ -5,6 +5,8 @@ from typing import Any, TypedDict
 
 class WorkflowState(TypedDict, total=False):
     run_id: str
+    source_files: dict[str, str]
+    run_config: dict[str, Any]
     dataset_path: str
     output_dir: str
     max_files: int
@@ -23,11 +25,14 @@ class WorkflowState(TypedDict, total=False):
     max_table_iterations: int
     table_iteration: int
     iteration_history: list[dict[str, Any]]
+    selection_history: list[dict[str, Any]]
     current_table_profile: dict[str, Any]
     before_profile: dict[str, Any]
     before_profile_path: str
+    profile_sampling: dict[str, Any]
     post_profile_path: str
     plan_path: str
+    validated_plan_path: str
     selection_provider: str
     selection_model: str
     schema_map_path: str
@@ -43,6 +48,8 @@ class WorkflowState(TypedDict, total=False):
     execution_result: dict[str, Any]
     post_profile: dict[str, Any]
     evaluation_result: dict[str, Any]
+    cross_table_integrity: dict[str, Any]
+    cross_table_integrity_path: str
     audit_path: str
     errors: list[str]
     stop_reason: str

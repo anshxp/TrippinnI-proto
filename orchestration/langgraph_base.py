@@ -12,7 +12,7 @@ from orchestration.state import WorkflowState
 REQUIRED_NODE_NAMES = (
     "initialize", "profile_dataset", "select_table", "profile_table",
     "plan_table", "validate_plan", "approve_plan", "execute_table",
-    "profile_after", "evaluate_table", "write_audit",
+    "profile_after", "evaluate_table", "write_audit", "evaluate_cross_table_integrity",
 )
 
 
@@ -21,9 +21,9 @@ def _route_after_selection(state: WorkflowState) -> str:
     remaining = state.get("remaining_tables", [])
     completed = state.get("completed_tables", [])
     if not selected or selected == "STOP" or selected not in remaining:
-        return "end"
+        return "cross_table_integrity"
     if len(completed) >= int(state.get("max_files", 5)):
-        return "end"
+        return "cross_table_integrity"
     return "profile_table"
 
 
@@ -31,10 +31,21 @@ def _route_after_validation(state: WorkflowState) -> str:
     plan = state.get("preprocessing_plan") or {}
     if plan.get("planner_error"):
         return "write_audit"
+
     if plan.get("stop") is True and not plan.get("actions"):
+        evaluation = state.get("evaluation_result") or {}
+        gate = evaluation.get("evaluation_gate") or {}
         execution = state.get("execution_result") or {}
+        # Once a table has a completed execution, a blocked no-op plan can end
+        # the loop. On the first round, still materialize the no-op output so
+        # that before/after evaluation and downstream consumers have an artifact.
         if execution.get("status") == "completed":
-            return "write_audit"
+            if plan.get("readiness_status") == "blocked":
+                return "write_audit"
+            # Do not let an LLM's empty "ideal" plan bypass a failed integrity gate.
+            if not gate.get("correction_required"):
+                return "write_audit"
+
     valid = (state.get("plan_validation") or {}).get("valid") is True
     if valid:
         return "approve_plan"
@@ -51,18 +62,27 @@ def _route_after_evaluation(state: WorkflowState) -> str:
     execution = state.get("execution_result") or {}
     if execution.get("status") != "completed":
         return "write_audit"
+
+    evaluation = state.get("evaluation_result") or {}
+    gate = evaluation.get("evaluation_gate") or {}
+    if not gate.get("evaluation_completed"):
+        return "write_audit"
+
+    iteration = int(state.get("table_iteration", 0))
+    maximum = int(state.get("max_table_iterations", 1))
+    if gate.get("correction_required"):
+        return "plan_table" if iteration < maximum else "write_audit"
+
     plan = state.get("preprocessing_plan") or {}
     if plan.get("stop") is True or not plan.get("actions"):
         return "write_audit"
-    iteration = int(state.get("table_iteration", 0))
-    maximum = int(state.get("max_table_iterations", 1))
     return "plan_table" if iteration < maximum else "write_audit"
 
 
 def _route_after_audit(state: WorkflowState) -> str:
     if state.get("remaining_tables") and len(state.get("selected_tables", [])) < int(state.get("max_files", 5)):
         return "select_table"
-    return "end"
+    return "cross_table_integrity"
 
 
 def build_workflow_graph(
@@ -84,7 +104,7 @@ def build_workflow_graph(
     builder.add_edge(START, "initialize")
     builder.add_edge("initialize", "profile_dataset")
     builder.add_edge("profile_dataset", "select_table")
-    builder.add_conditional_edges("select_table", _route_after_selection, {"profile_table": "profile_table", "end": END})
+    builder.add_conditional_edges("select_table", _route_after_selection, {"profile_table": "profile_table", "cross_table_integrity": "evaluate_cross_table_integrity"})
     builder.add_edge("profile_table", "plan_table")
     builder.add_edge("plan_table", "validate_plan")
     builder.add_conditional_edges("validate_plan", _route_after_validation, {
@@ -98,7 +118,8 @@ def build_workflow_graph(
     builder.add_conditional_edges("evaluate_table", _route_after_evaluation, {
         "plan_table": "plan_table", "write_audit": "write_audit"
     })
-    builder.add_conditional_edges("write_audit", _route_after_audit, {"select_table": "select_table", "end": END})
+    builder.add_conditional_edges("write_audit", _route_after_audit, {"select_table": "select_table", "cross_table_integrity": "evaluate_cross_table_integrity"})
+    builder.add_edge("evaluate_cross_table_integrity", END)
     return builder.compile(checkpointer=checkpointer)
 
 

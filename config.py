@@ -36,8 +36,9 @@ RETAIN_DETECTION_SAMPLES = os.getenv("TRIPPINNI_RETAIN_DETECTION_SAMPLES", "0").
 # It uses PREPROCESSING_MAX_ROWS and does not depend on the profiling row cap.
 PREPROCESSING_ENABLED = os.getenv("TRIPPINNI_PREPROCESSING_ENABLED", "0").strip().lower() in {"1", "true", "yes"}
 PREPROCESSING_CHUNK_SIZE = int(os.getenv("TRIPPINNI_PREPROCESSING_CHUNK_SIZE", "1000"))
-# Independent hard cap: preprocessing must not inherit the much larger profiling prefix.
-PREPROCESSING_MAX_ROWS = int(os.getenv("TRIPPINNI_PREPROCESSING_MAX_ROWS", "5000"))
+# Keep preprocessing, profiling, and before/after evaluation on the same
+# deterministic first-20,000-row source scope by default.
+PREPROCESSING_MAX_ROWS = int(os.getenv("TRIPPINNI_PREPROCESSING_MAX_ROWS", "20000"))
 PREPROCESSING_MAX_ITERATIONS = int(os.getenv("TRIPPINNI_PREPROCESSING_MAX_ITERATIONS", "5"))
 PREPROCESSING_ALLOW_IMPUTATION = os.getenv("TRIPPINNI_PREPROCESSING_ALLOW_IMPUTATION", "0").strip().lower() in {"1", "true", "yes"}
 # Empty allowlist means the orchestrator will not preprocess any table.
@@ -46,8 +47,8 @@ PREPROCESSING_INCLUDE_CONNECTED_TABLES = os.getenv("TRIPPINNI_PREPROCESSING_INCL
 PREPROCESSING_ROW_COUNT_CHUNK_SIZE = int(os.getenv("TRIPPINNI_PREPROCESSING_ROW_COUNT_CHUNK_SIZE", "100000"))
 
 # Prototype profiling configuration.
-# All profiling stages inspect only the deterministic first 20,000 source rows
-# per file (or all rows when the file contains fewer than 20,000).
+# All profiling reads are bounded to the deterministic first 20,000 source rows
+# (or all rows when a file contains fewer). No profiler scans beyond this prefix.
 PROFILE_MAX_ROWS = int(os.getenv("TRIPPINNI_PROFILE_MAX_ROWS", "20000"))
 
 # Retained for explicit small-file row-count operations; capped profiling

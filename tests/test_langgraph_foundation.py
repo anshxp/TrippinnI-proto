@@ -22,7 +22,7 @@ class LangGraphFoundationTests(unittest.TestCase):
     def test_graph_compiles_and_exposes_expected_nodes(self):
         graph = build_workflow_graph(self._handlers(), checkpointer=InMemorySaver())
         names = set(graph.get_graph().nodes)
-        self.assertTrue({"select_table", "plan_table", "execute_table", "write_audit"} <= names)
+        self.assertTrue({"select_table", "plan_table", "execute_table", "write_audit", "evaluate_cross_table_integrity"} <= names)
 
 
     def test_graph_routes_through_one_table_and_stops_at_limit(self):
@@ -84,13 +84,14 @@ class LangGraphFoundationTests(unittest.TestCase):
             "profile_after": profile_after,
             "evaluate_table": evaluate_table,
             "write_audit": write_audit,
+            "evaluate_cross_table_integrity": lambda state: calls.append("evaluate_cross_table_integrity") or {},
         }
         graph = build_workflow_graph(handlers, checkpointer=InMemorySaver())
         result = graph.invoke({}, {"configurable": {"thread_id": "test-one-table"}})
 
         self.assertEqual(result["completed_tables"], [{"table": "table_a"}])
         self.assertEqual(calls.count("select_table"), 1)
-        self.assertEqual(calls[-1], "write_audit")
+        self.assertEqual(calls[-1], "evaluate_cross_table_integrity")
 
     def test_unknown_handlers_are_rejected(self):
         handlers = self._handlers()

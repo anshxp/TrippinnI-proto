@@ -13,7 +13,10 @@ from models.issue import Issue
 class HealthcareSemanticValidator:
     NAME = "HealthcareSemanticValidator"
     ICD9_PATTERN = re.compile(r"^(?:[0-9]{3,5}|[VE][0-9]{3,4})$", re.IGNORECASE)
-    ICD10_PATTERN = re.compile(r"^[A-Z][0-9][0-9A-Z][0-9A-Z]{0,4}$", re.IGNORECASE)
+    ICD10_CM_PATTERN = re.compile(r"^[A-Z][0-9][0-9A-Z][0-9A-Z]{0,4}$", re.IGNORECASE)
+    # ICD-10-PCS uses seven characters; the first character may be numeric.
+    # I and O are excluded from the PCS character set.
+    ICD10_PCS_PATTERN = re.compile(r"^[0-9A-HJ-NP-Z][0-9A-HJ-NP-Z]{6}$", re.IGNORECASE)
 
     def validate(self, dataframe: pd.DataFrame, *, table: str = "dataset") -> DetectorResult:
         result = DetectorResult(detector_name=self.NAME)
@@ -115,16 +118,28 @@ class HealthcareSemanticValidator:
                 continue
 
             code = str(raw_code).strip().upper().replace(".", "")
-            pattern = self.ICD9_PATTERN if version == 9 else self.ICD10_PATTERN
+            is_procedure_table = table.casefold() in {
+                "hosp_d_icd_procedures", "d_icd_procedures"
+            }
+            if version == 9:
+                pattern = self.ICD9_PATTERN
+                code_system = "ICD-9-CM"
+            elif is_procedure_table:
+                pattern = self.ICD10_PCS_PATTERN
+                code_system = "ICD-10-PCS"
+            else:
+                pattern = self.ICD10_CM_PATTERN
+                code_system = "ICD-10-CM"
             if not pattern.fullmatch(code):
                 invalid_code += 1
                 self._add_issue(
                     result, table, int(frame.index[position]), str(code_column),
                     "invalid_icd_code_format", "MEDIUM", raw_code,
-                    "valid lexical form for ICD-9 or ICD-10",
+                    f"valid lexical form for {code_system}",
                     {
                         "rule": "mimic_icd_code_format",
                         "icd_version": version,
+                        "code_system": code_system,
                         "normalized_for_validation": code,
                         "note": "Format check only; code existence and clinical meaning are not verified.",
                     },
@@ -146,6 +161,10 @@ class HealthcareSemanticValidator:
             "invalid_versions": invalid_version,
             "invalid_code_formats": invalid_code,
             "supported_versions": [9, 10],
+            "code_system": (
+                "ICD-10-PCS" if table.casefold() in {"hosp_d_icd_procedures", "d_icd_procedures"}
+                else "ICD-10-CM/ICD-9-CM"
+            ),
         }
 
     @staticmethod

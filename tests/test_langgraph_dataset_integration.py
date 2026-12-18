@@ -4,6 +4,7 @@ import unittest
 from pathlib import Path
 
 import pandas as pd
+from unittest.mock import patch
 
 from orchestration.runner import run_langgraph_dataset_workflow
 
@@ -76,6 +77,49 @@ class LangGraphDatasetIntegrationTests(unittest.TestCase):
                 self.assertEqual(dq_payload["integrity"]["issue_count"], 0)
 
 
+    def test_cross_table_integrity_runs_after_selected_tables(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            patients = root / "patients.csv"
+            admissions = root / "admissions.csv"
+            pd.DataFrame({"subject_id": [1, 2, 3]}).to_csv(patients, index=False)
+            pd.DataFrame({"subject_id": [1, 2, 999]}).to_csv(admissions, index=False)
+
+            pipeline = _Pipeline()
+            pipeline.provider.validated_responses = [
+                {"task": "file_selection", "selected_file": "patients", "rationale": "Parent table."},
+                {"task": "file_selection", "selected_file": "admissions", "rationale": "Child table."},
+            ]
+            profiles = {
+                "patients": {
+                    "columns": {"subject_id": {"semantic_type": "identifier"}},
+                    "keys": {"primary_keys": ["subject_id"], "foreign_keys": []},
+                },
+                "admissions": {
+                    "columns": {"subject_id": {"semantic_type": "identifier"}},
+                    "keys": {"primary_keys": [], "foreign_keys": ["subject_id"]},
+                },
+            }
+
+            result = run_langgraph_dataset_workflow(
+                {"patients": patients, "admissions": admissions},
+                root / "outputs",
+                pipeline=pipeline,
+                max_files=2,
+                profile_reports=profiles,
+            )
+
+            cross_table = result["cross_table_integrity"]
+            self.assertEqual(cross_table["status"], "completed")
+            self.assertEqual(cross_table["datasets_loaded"], 2)
+            self.assertGreaterEqual(cross_table["validated_relationships"], 1)
+            self.assertEqual(cross_table["fuzzy_matching_allowed"], False)
+            self.assertEqual(cross_table["issue_count"], 1)
+            self.assertTrue(Path(result["cross_table_integrity_report"]).is_file())
+            issue = cross_table["issues"][0]
+            self.assertEqual(issue["metadata"]["orphan_rows"], 1)
+            self.assertEqual(issue["metadata"]["validation_scope"], "bounded_detection_samples")
+
     def test_table_runs_iteratively_until_llm_declares_ideal(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
@@ -123,10 +167,50 @@ class LangGraphDatasetIntegrationTests(unittest.TestCase):
             self.assertEqual(len(pipeline.provider.plan_prompts), 2)
             self.assertIn("value__iqr_outlier_flag", pipeline.provider.plan_prompts[1])
             self.assertIn("previous_evaluation_summary", pipeline.provider.plan_prompts[1])
+            self.assertIn("evaluation_gate", pipeline.provider.plan_prompts[1])
+            self.assertIn("integrity_issue_type_counts", pipeline.provider.plan_prompts[1])
 
             processed = pd.read_csv(item["processed_file"])
             self.assertIn("value__iqr_outlier_flag", processed.columns)
             self.assertTrue(processed["value__iqr_outlier_flag"].any())
+
+            proposed_plan = Path(item["preprocessing_plan"])
+            validated_plan = Path(item["validated_preprocessing_plan"])
+            self.assertTrue(proposed_plan.is_file())
+            self.assertTrue(validated_plan.is_file())
+            self.assertNotEqual(proposed_plan, validated_plan)
+
+
+    def test_preprocessing_row_cap_is_independent_of_profile_row_cap(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            source = root / "table_a.csv"
+            pd.DataFrame({
+                "record_id": [1, 2, 3, 4],
+                "value": [10.0, 20.0, 30.0, 40.0],
+            }).to_csv(source, index=False)
+
+            pipeline = _Pipeline()
+            pipeline.provider.validated_responses = [
+                {"task": "file_selection", "selected_file": "table_a", "rationale": "Select test table."}
+            ]
+            pipeline.provider.plan_responses = [
+                {"actions": [], "rationale": "No transformations required.",
+                 "stop": True, "readiness_status": "ideal", "stop_reason": "no_safe_action_required"}
+            ]
+
+            with patch("config.PREPROCESSING_MAX_ROWS", 2), patch("config.PROFILE_MAX_ROWS", 20000):
+                result = run_langgraph_dataset_workflow(
+                    {"table_a": source}, root / "outputs", pipeline=pipeline, max_files=1
+                )
+
+            item = result["files"]["table_a"]
+            processed = pd.read_csv(item["processed_file"])
+            self.assertEqual(len(processed), 2)
+            self.assertEqual(item["rows_processed"], 2)
+            self.assertEqual(item["evaluation"]["rows_before"], 2)
+            self.assertEqual(item["evaluation"]["rows_after"], 2)
+            self.assertEqual(result["preprocessing_row_limit"], 2)
 
 
 if __name__ == "__main__":

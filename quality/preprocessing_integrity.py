@@ -274,7 +274,12 @@ class PreprocessingIntegrityEvaluator:
                 continue
             original_text = str(original).strip()
             current_text = str(current).strip()
-            if len(original_text) > 1 and original_text.startswith("0") and original_text.isdigit():
+            if (
+                len(original_text) > 1
+                and original_text.startswith("0")
+                and original_text.isdigit()
+                and current_text != original_text
+            ):
                 try:
                     numeric_current = float(current_text)
                     if numeric_current.is_integer() and int(numeric_current) == int(original_text):

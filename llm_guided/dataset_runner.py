@@ -6,7 +6,7 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
-from preprocessing.csv_io import read_csv_prefix
+from preprocessing.csv_io import code_column_dtypes, read_csv_prefix
 from typing import Any
 
 import pandas as pd
@@ -32,6 +32,34 @@ def read_prefix(path: str | Path, rows: int = PREFIX_ROWS) -> pd.DataFrame:
     raise ValueError(f"Unsupported source format: {source.name}")
 
 
+
+def read_profile_sample(
+    path: str | Path,
+    rows: int = PREFIX_ROWS,
+    *,
+    seed: int = config.DETECTION_SAMPLE_SEED,
+    chunksize: int | None = None,
+) -> tuple[pd.DataFrame, dict[str, Any]]:
+    """Read only the deterministic first N source rows; never scan beyond them.
+
+    The seed and chunksize parameters remain accepted for call compatibility.
+    Sampling is intentionally source-order bounded rather than reservoir-based.
+    """
+    del seed, chunksize
+    source = Path(path)
+    frame = read_prefix(source, rows)
+    metadata = {
+        "method": "deterministic_source_prefix",
+        "sample_size": len(frame),
+        "source_rows_scanned": len(frame),
+        "source_scope": f"first_{rows}_source_rows",
+        "representative_sample": False,
+        "source_order_bias_possible": True,
+        "source_file": str(source.resolve()),
+    }
+    return frame, metadata
+
+
 def read_schema_columns(path: str | Path) -> list[str]:
     source = Path(path)
     suffixes = "".join(source.suffixes).lower()
@@ -51,7 +79,12 @@ def build_global_schema_map(files: dict[str, str | Path]) -> dict[str, Any]:
     ]}
 
 
-def _profile_prefix(table: str, frame: pd.DataFrame, stage: str) -> dict[str, Any]:
+def _profile_prefix(
+    table: str,
+    frame: pd.DataFrame,
+    stage: str,
+    sampling_metadata: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     columns = {}
     count = len(frame)
     for name in frame.columns:
@@ -77,8 +110,21 @@ def _profile_prefix(table: str, frame: pd.DataFrame, stage: str) -> dict[str, An
     return {
         "report_version": "sequential-profile-1.0",
         "stage": stage,
-        "dataset": {"table_name": table, "source_rows_inspected": count,
-                    "sampling": f"first_{PREFIX_ROWS}_source_rows_or_all_if_shorter"},
+        "dataset": {
+            "table_name": table,
+            "source_rows_inspected": count,
+            "sampling": (
+                sampling_metadata.get("method")
+                if sampling_metadata else "deterministic_source_prefix"
+            ),
+            "sampling_details": sampling_metadata or {
+                "method": "deterministic_source_prefix",
+                "sample_size": count,
+                "source_rows_scanned": count,
+                "source_scope": "bounded_prefix",
+                "representative_sample": False,
+            },
+        },
         "columns": columns,
     }
 

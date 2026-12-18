@@ -107,9 +107,8 @@ class Orchestrator:
                 continue
 
             if hasattr(loader, "get_dataframe_chunks"):
-                # Profiling and quality detection use the same deterministic
-                # first-20k source prefix. The bounded in-memory frame is
-                # accumulated during this streaming pass.
+                # Profile and detect quality issues only within the deterministic
+                # first PROFILE_MAX_ROWS source rows.
                 source_path = self._get_source_path(loader, table)
                 file_size_mb = source_path.stat().st_size / (1024 ** 2)
                 profile_row_limit = config.PROFILE_MAX_ROWS
@@ -122,9 +121,9 @@ class Orchestrator:
                 )
                 print(f"  Source: {source_path}")
                 print(f"  File size: {file_size_mb:,.1f} MB")
-                print(f"  Profiling row limit: first {profile_row_limit:,} rows")
+                print(f"  Profiling scope: first {profile_row_limit:,} source rows (or all rows if shorter)")
                 print(f"  Chunk size: {config.CSV_CHUNK_SIZE:,} rows")
-                print("  Stage: first-20k streaming + profiling + key detection")
+                print("  Stage: bounded first-20k streaming + profiling")
 
                 chunks = loader.get_dataframe_chunks(
                     table,
@@ -147,6 +146,14 @@ class Orchestrator:
                     sample_size=config.PROFILE_MAX_ROWS,
                     sample_seed=config.DETECTION_SAMPLE_SEED,
                 )
+                sampling_details = (report.get("dataset") or {}).get("sampling")
+                if isinstance(sampling_details, dict):
+                    sampling_details.update({
+                        "source_scope": (
+                            f"first_{profile_row_limit}_source_rows_or_all_if_shorter"
+                        ),
+                        "representative_sample": False,
+                    })
                 profile_elapsed = time.monotonic() - profile_started
                 self.profiles[table] = report
 

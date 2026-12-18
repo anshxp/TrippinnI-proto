@@ -27,7 +27,7 @@ def test_detects_temporal_order_violations():
     result = PreprocessingIntegrityEvaluator().evaluate(source, processed, table="admissions")
 
     issue = next(i for i in result.issues if i.issue_type == "temporal_order_violation")
-    assert issue.metadata["violating_rows"] == 1
+    assert issue.metadata["newly_introduced_violations"] == 1
 
 
 def test_detects_identifier_dtype_drift_without_value_change():
@@ -159,3 +159,24 @@ def test_protected_identifier_and_code_removal_is_critical_but_other_column_remo
     assert removed["icd_code"].severity == "CRITICAL"
     assert removed["comment"].issue_type == "column_removed"
     assert removed["comment"].severity == "LOW"
+
+
+
+def test_unchanged_leading_zero_code_is_not_reported_as_loss():
+    source = pd.DataFrame({"icd_code": ["00123", "00045"]})
+    processed = pd.DataFrame({"icd_code": ["00123", "00045"]})
+
+    result = PreprocessingIntegrityEvaluator().evaluate(source, processed)
+
+    assert not any(issue.issue_type == "code_leading_zero_loss" for issue in result.issues)
+    assert result.statistics["code_integrity"]["icd_code"]["leading_zero_losses"] == 0
+
+
+def test_leading_zero_loss_is_reported_only_when_lexical_value_changes():
+    source = pd.DataFrame({"icd_code": ["00123", "00045", "0123"]})
+    processed = pd.DataFrame({"icd_code": ["123", "00045", "123.0"]})
+
+    result = PreprocessingIntegrityEvaluator().evaluate(source, processed)
+
+    issue = next(issue for issue in result.issues if issue.issue_type == "code_leading_zero_loss")
+    assert issue.original_value == 2
