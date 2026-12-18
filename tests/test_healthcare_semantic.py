@@ -89,3 +89,67 @@ def test_diagnosis_table_does_not_use_icd10_pcs_pattern():
 
     assert result.issue_count == 1
     assert result.issues[0].issue_type == "invalid_icd_code_format"
+
+
+
+def test_detects_admission_discharge_order_violation_and_accepts_equal_times():
+    frame = pd.DataFrame({
+        "admittime": ["2150-01-02 10:00:00", "2150-01-02 10:00:00", None],
+        "dischtime": ["2150-01-02 09:00:00", "2150-01-02 10:00:00", "2150-01-03 10:00:00"],
+    })
+    result = HealthcareSemanticValidator().validate(frame, table="hosp_admissions")
+    assert result.issue_count == 1
+    issue = result.issues[0]
+    assert issue.issue_type == "temporal_order_violation"
+    assert issue.row_index == 0
+    assert issue.severity == "HIGH"
+    stats = result.statistics["temporal_ordering"]["admittime->dischtime"]
+    assert stats["comparable_rows"] == 2
+    assert stats["unevaluable_rows"] == 1
+    assert stats["ordering_violations"] == 1
+
+
+def test_detects_icu_outtime_before_intime():
+    frame = pd.DataFrame({
+        "intime": ["2150-03-01 12:00:00", "2150-03-01 12:00:00"],
+        "outtime": ["2150-03-01 11:59:59", "2150-03-01 12:00:00"],
+    })
+    result = HealthcareSemanticValidator().validate(frame, table="icu_icustays")
+    assert result.issue_count == 1
+    assert result.issues[0].issue_type == "temporal_order_violation"
+    assert result.issues[0].row_index == 0
+
+
+def test_temporal_comparison_normalizes_timezone_offsets():
+    frame = pd.DataFrame({
+        "starttime": ["2025-01-01T10:00:00+02:00"],
+        "endtime": ["2025-01-01T09:00:00+00:00"],
+    })
+    result = HealthcareSemanticValidator().validate(frame)
+    assert result.issue_count == 0
+    stats = result.statistics["temporal_ordering"]["starttime->endtime"]
+    assert stats["comparable_rows"] == 1
+    assert stats["ordering_violations"] == 0
+
+
+def test_unparseable_temporal_values_are_not_misclassified_as_order_violations():
+    frame = pd.DataFrame({
+        "starttime": ["not-a-timestamp", None],
+        "endtime": ["2150-01-01 10:00:00", "2150-01-01 11:00:00"],
+    })
+    result = HealthcareSemanticValidator().validate(frame)
+    assert result.issue_count == 0
+    stats = result.statistics["temporal_ordering"]["starttime->endtime"]
+    assert stats["comparable_rows"] == 0
+    assert stats["unevaluable_rows"] == 2
+    assert stats["ordering_violations"] == 0
+
+
+def test_temporal_column_matching_is_case_insensitive():
+    frame = pd.DataFrame({
+        "AdmitTime": ["2150-01-02 10:00:00"],
+        "DischargeTime": ["2150-01-02 09:00:00"],
+    })
+    result = HealthcareSemanticValidator().validate(frame)
+    assert result.issue_count == 1
+    assert result.issues[0].issue_type == "temporal_order_violation"

@@ -12,6 +12,7 @@ quality.healthcare_semantic.HealthcareSemanticValidator adds narrow, determinist
 - Does not infer clinical meaning, diagnosis validity, or code-version applicability by encounter date.
 - Does not impute missing codes or versions.
 - Does not impose age, vital-sign, laboratory, or other clinical reference ranges.
+- Temporal checks establish ordering only when both values parse; they do not establish that either timestamp is clinically correct or that a missing timestamp is invalid.
 - Missing code/version pairs are reported as coverage statistics, not automatically treated as invalid.
 - ICD patterns are deliberately broad and must be checked against the exact MIMIC-IV release and codebook before being treated as exhaustive.
 
