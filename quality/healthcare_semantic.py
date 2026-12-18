@@ -17,6 +17,7 @@ class HealthcareSemanticValidator:
     # ICD-10-PCS uses seven characters; the first character may be numeric.
     # I and O are excluded from the PCS character set.
     ICD10_PCS_PATTERN = re.compile(r"^[0-9A-HJ-NP-Z][0-9A-HJ-NP-Z]{6}$", re.IGNORECASE)
+    TEMPORAL_PAIRS = (("admittime", "dischtime"), ("admittime", "dischargetime"), ("intime", "outtime"), ("starttime", "endtime"), ("start_time", "end_time"), ("start_date", "end_date"), ("event_start", "event_end"))
 
     def validate(self, dataframe: pd.DataFrame, *, table: str = "dataset") -> DetectorResult:
         result = DetectorResult(detector_name=self.NAME)
@@ -50,9 +51,48 @@ class HealthcareSemanticValidator:
                     {"rule": "nonnegative_length_of_stay"},
                 )
 
+        self._validate_temporal_order(dataframe, columns, table, result)
         result.statistics["issue_count"] = result.issue_count
         result.statistics["status"] = "violations_detected" if result.issues else "no_violations_detected"
         return result
+
+
+    def _validate_temporal_order(self, frame, columns, table, result):
+        """Flag comparable timestamp pairs whose end precedes their start."""
+        temporal_stats = {}
+        for start_name, end_name in self.TEMPORAL_PAIRS:
+            start_column, end_column = columns.get(start_name), columns.get(end_name)
+            if start_column is None or end_column is None:
+                continue
+            raw_start, raw_end = frame[start_column], frame[end_column]
+            parsed_start = pd.to_datetime(raw_start, errors="coerce", utc=True)
+            parsed_end = pd.to_datetime(raw_end, errors="coerce", utc=True)
+            comparable = parsed_start.notna() & parsed_end.notna()
+            invalid_order = comparable & (parsed_end < parsed_start)
+            pair_name = f"{start_column}->{end_column}"
+            temporal_stats[pair_name] = {
+                "start_column": str(start_column), "end_column": str(end_column),
+                "rows_evaluated": int(len(frame)), "comparable_rows": int(comparable.sum()),
+                "unevaluable_rows": int((~comparable).sum()),
+                "ordering_violations": int(invalid_order.sum()),
+                "rule": "end_timestamp_not_before_start_timestamp",
+                "timezone_normalization": "UTC",
+            }
+            for position in range(len(frame)):
+                if not bool(invalid_order.iloc[position]):
+                    continue
+                self._add_issue(
+                    result, table, int(position), f"{start_column},{end_column}",
+                    "temporal_order_violation", "HIGH",
+                    {str(start_column): raw_start.iloc[position], str(end_column): raw_end.iloc[position]},
+                    f"{end_column} >= {start_column}",
+                    {"rule": "end_timestamp_not_before_start_timestamp",
+                     "start_column": str(start_column), "end_column": str(end_column),
+                     "parsed_start_utc": parsed_start.iloc[position].isoformat(),
+                     "parsed_end_utc": parsed_end.iloc[position].isoformat()},
+                )
+        if temporal_stats:
+            result.statistics["temporal_ordering"] = temporal_stats
 
     def detect(self, dataset: Any, profile: Any = None) -> DetectorResult:
         """Adapter for the project's multi-table detector interface."""
