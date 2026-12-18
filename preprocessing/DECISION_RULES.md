@@ -9,8 +9,8 @@ permission to mutate clinical data.
 1. Profile the current working version and provide only compact metadata to the
    LLM: schema, missingness summaries, distribution summaries, detected issues,
    validation results, and recent action history.
-2. The LLM selects at most one registered action.
-3. Validate the action name and parameters against the registry.
+2. The LLM selects at most one registered action per iteration. The same action may be selected again for a different column set or parameterization.
+3. Validate the action name and parameters against the registry's machine-readable parameter schema and the current chunk's exact column names and dtypes. Reject invalid plans before handler execution and allow one bounded correction attempt.
 4. Run the action against a versioned working copy. Capture original values or
    records to the removed/replaced-data archive before mutation.
 5. Re-profile and validate the result. Commit only when postconditions pass.
@@ -91,8 +91,8 @@ encryption appropriate to the dataset. Never commit EHR data or archives to Git.
   and temporal meaning.
 - Re-profile after each committed action.
 - Failed validation means no commit; preserve enough state to roll back.
-- Bound iterations and prevent repeated application of the same action without
-  new evidence.
+- Bound iterations and prevent repeated execution of an identical action/parameter signature. Distinct parameterizations (for example, the same outlier-flag action on different numeric columns) may be executed in separate iterations.
+- Persist every planner, validation, approval, execution, and failure outcome in the action audit stream.
 - Record provenance and before/after metrics for every committed action.
 - Use synthetic/de-identified fixtures for tests; do not put clinical data in
   logs, Git, or test artifacts.

@@ -22,6 +22,7 @@ class ActionSpec:
     description: str
     risk: str = "low"  # low, review, or high
     requires_approval: bool = False
+    parameter_schema: dict[str, Any] | None = None
 
 
 @dataclass
@@ -59,11 +60,16 @@ class HostedLLMPlanner:
         actions: list[ActionSpec],
         history: list[dict[str, Any]],
         context_metadata: dict[str, Any] | None = None,
+        validation_feedback: str | None = None,
     ) -> dict[str, Any]:
         action_catalog = [asdict(item) for item in actions]
         system_prompt = (
             "You are TrippinnI's healthcare data preprocessing planner. "
             "Choose at most ONE action from the supplied allow-list per turn. "
+            "Use each action parameter_schema and the supplied available_columns exactly. "
+            "If validation_feedback is present, correct the previous invalid plan. "
+            "For multi-column actions, apply the action to every suitable requested column. "
+            "Do not repeat a previously committed action with identical parameters. "
             "The action field must exactly match one name in available_actions, "
             "or be stop. Never invent action names or parameters. Preserve "
             "clinical meaning, patient/encounter links, repeated measurements, "
@@ -79,6 +85,12 @@ class HostedLLMPlanner:
             "recent_action_history": history[-8:],
             "cross_table_context_metadata": context_metadata or {},
             "allowed_action_names": [item.name for item in actions],
+            "available_columns": list((profile.get("columns") or {}).keys()),
+            "numeric_columns": [
+                name for name, details in (profile.get("columns") or {}).items()
+                if isinstance(details, dict) and "numeric_summary" in details
+            ],
+            "validation_feedback": validation_feedback,
             "required_output_schema": {
                 "action": "one exact allowed_action_names value or stop",
                 "parameters": {},

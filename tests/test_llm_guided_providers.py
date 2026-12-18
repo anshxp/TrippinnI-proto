@@ -47,12 +47,18 @@ class ProviderTests(unittest.TestCase):
         response = _Response({
             "choices": [{"message": {"content": '{"connectivity":"ok"}'}}]
         })
+        from contextlib import redirect_stdout
+        from io import StringIO
+
+        terminal = StringIO()
         with patch.dict(os.environ, {"GROQ_API_KEY": "test-key"}), patch(
             "llm_guided.providers.requests.post", return_value=response
-        ) as post:
+        ) as post, redirect_stdout(terminal):
             provider = GroqProvider()
             result = provider.generate_json("ping", max_output_tokens=512)
 
+        self.assertIn("REQUEST START", terminal.getvalue())
+        self.assertIn("HTTP RESPONSE: status=200", terminal.getvalue())
         self.assertEqual(json.loads(result)["connectivity"], "ok")
         request = post.call_args.kwargs
         self.assertEqual(request["headers"]["Authorization"], "Bearer test-key")
