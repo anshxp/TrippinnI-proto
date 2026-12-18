@@ -5,6 +5,7 @@ import math
 import os
 import re
 import time
+import uuid
 from collections import deque
 from email.utils import parsedate_to_datetime
 from datetime import datetime, timezone
@@ -111,14 +112,35 @@ class LLMProvider:
         self._token_reservations: deque[tuple[float, int]] = deque()
         self.disabled_for_run = False
         self.disabled_reason: str | None = None
+        self._event_context: dict = {}
+        self._audit_sink: Path | None = None
+
+    def set_audit_sink(self, path: str | Path, *, run_id: str, component: str) -> None:
+        """Persist provider events as append-only JSONL without prompts or credentials."""
+        self._audit_sink = Path(path)
+        self._audit_sink.parent.mkdir(parents=True, exist_ok=True)
+        self._event_context = {
+            "run_id": run_id,
+            "component": component,
+        }
+
+    def _write_audit_event(self, event: dict) -> None:
+        if self._audit_sink is None:
+            return
+        with self._audit_sink.open("a", encoding="utf-8") as stream:
+            stream.write(json.dumps(event, ensure_ascii=False, default=str) + "\n")
+            stream.flush()
 
     def _record(self, event: str, **details) -> None:
-        self.events.append({
+        item = {
             "timestamp": datetime.now(timezone.utc).isoformat(),
             "provider": self.name,
             "event": event,
+            **getattr(self, "_event_context", {}),
             **details,
-        })
+        }
+        self.events.append(item)
+        self._write_audit_event(item)
 
     def _terminal_log(self, message: str) -> None:
         """Write concise provider diagnostics without exposing prompts or credentials."""
@@ -185,11 +207,17 @@ class LLMProvider:
         retries = _env_int("TRIPPINNI_LLM_429_MAX_RETRIES", 5, 0)
         max_wait = _env_int("TRIPPINNI_LLM_RETRY_MAX_WAIT_SECONDS", 120, 1)
         for attempt in range(retries + 1):
+            self._record("http_request_started", http_attempt=attempt + 1)
             try:
                 response = requests.post(
                     url, headers=headers, json=payload, timeout=(15, 180)
                 )
             except requests.RequestException as exc:
+                self._record(
+                    "connection_error",
+                    http_attempt=attempt + 1,
+                    error_type=type(exc).__name__,
+                )
                 self._terminal_log(
                     f"REQUEST ERROR after {time.monotonic() - request_started:.1f}s: "
                     f"{type(exc).__name__}: {exc}"
@@ -197,6 +225,12 @@ class LLMProvider:
                 raise ProviderError(
                     f"{provider_label} connection error: {type(exc).__name__}: {exc}"
                 ) from exc
+            self._record(
+                "http_response_received",
+                http_attempt=attempt + 1,
+                status_code=getattr(response, "status_code", None),
+                elapsed_seconds=round(time.monotonic() - request_started, 3),
+            )
             if getattr(response, "status_code", 200) != 429:
                 self._terminal_log(
                     f"HTTP RESPONSE: status={getattr(response, 'status_code', 'unknown')}; "
@@ -384,6 +418,57 @@ class ProviderRouter(LLMProvider):
     def events(self, value: list[dict]) -> None:
         self._events = value
 
+    def set_audit_sink(self, path: str | Path, *, run_id: str, component: str) -> None:
+        """Configure the router's append-only JSONL audit stream."""
+        self._audit_sink = Path(path)
+        self._audit_sink.parent.mkdir(parents=True, exist_ok=True)
+        self._audit_sink.touch(exist_ok=True)
+        self._event_context = {"run_id": run_id, "component": component}
+
+    def _record(self, event: str, **details) -> None:
+        # Keep router events in the same durable stream as provider-native events.
+        item = {
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "provider": self.name,
+            "event": event,
+            **getattr(self, "_event_context", {}),
+            **details,
+        }
+        self._events.append(item)
+        self._write_audit_event(item)
+
+    def _capture_provider_events(self, provider, context: dict) -> None:
+        provider_events = list(getattr(provider, "events", []) or [])
+        for event in provider_events:
+            item = {
+                **event,
+                **context,
+                "provider": provider.name,
+                "model": event.get("model") or getattr(provider, "model", None),
+            }
+            self.events.append(item)
+            # Provider-native events are written at occurrence time by the provider;
+            # injected/test providers without request context are persisted here.
+            if not event.get("request_id"):
+                self._write_audit_event(item)
+        if hasattr(provider, "events"):
+            provider.events.clear()
+
+    @staticmethod
+    def _failure_category(exc: Exception) -> str:
+        message = str(exc).casefold()
+        if "daily_token_quota_exhausted" in message or "tokens per day" in message or "tpd" in message:
+            return "daily_quota"
+        if "429" in message or "rate limit" in message:
+            return "rate_limit"
+        if "connection" in message or isinstance(exc, requests.RequestException):
+            return "connection"
+        if "json" in message or "response" in message or "task mismatch" in message:
+            return "invalid_response"
+        if "http" in message:
+            return "http_error"
+        return "provider_error"
+
     def _generate(self, prompt: str, max_output_tokens: int,
                   expected_task: str | None = None) -> str:
         # Also support lightweight injected routers created with __new__ in tests.
@@ -391,55 +476,102 @@ class ProviderRouter(LLMProvider):
             self._events = []
         if not hasattr(self, "last_provider"):
             self.last_provider = None
+        if not hasattr(self, "_event_context"):
+            self._event_context = {}
+        if not hasattr(self, "_audit_sink"):
+            self._audit_sink = None
+        self.last_provider = None
+        self.last_model = None
+        request_id = str(uuid.uuid4())
+        request_context = {
+            **self._event_context,
+            "request_id": request_id,
+            "task": expected_task or "unspecified",
+        }
+        previous_context = self._event_context
+        self._event_context = request_context
         errors = []
-        for provider in self.providers:
-            if getattr(provider, "disabled_for_run", False):
-                reason = getattr(provider, "disabled_reason", "provider_disabled")
-                self._record("provider_skipped", provider=provider.name, task=expected_task, reason=reason)
-                self._terminal_log(
-                    f"PROVIDER SKIPPED: {provider.name} is disabled for this run ({reason}); "
-                    "continuing with the next configured provider."
-                )
-                errors.append(f"{provider.name}: skipped ({reason})")
-                continue
-            try:
-                raw = provider.generate_json(prompt, max_output_tokens)
-                parsed = json.loads(raw)
-                if not isinstance(parsed, dict):
-                    raise ProviderError("Response is valid JSON but is not a JSON object")
-                if expected_task is not None and parsed.get("task") != expected_task:
-                    raise ProviderError(
-                        f"Response JSON task mismatch: expected {expected_task!r}, got {parsed.get('task')!r}"
+        try:
+            for provider_index, provider in enumerate(self.providers):
+                provider_attempt = provider_index + 1
+                attempt_context = {
+                    **request_context,
+                    "provider_attempt": provider_attempt,
+                    "model": getattr(provider, "model", None),
+                }
+                if getattr(provider, "disabled_for_run", False):
+                    reason = getattr(provider, "disabled_reason", "provider_disabled")
+                    self._record(
+                        "provider_skipped", provider=provider.name,
+                        provider_attempt=provider_attempt, reason=reason,
                     )
-                self.last_provider = provider.name
-                self.last_model = getattr(provider, "model", None)
-                provider_events = getattr(provider, "events", []) or []
-                self._events.extend(provider_events)
-                if hasattr(provider, "events"):
-                    provider.events.clear()
-                self._record("provider_selected", selected=provider.name, task=expected_task)
-                self._terminal_log(
-                    f"PROVIDER SELECTED: {provider.name}; model={self.last_model or 'unknown'}; "
-                    f"task={expected_task or 'unspecified'}."
+                    errors.append(f"{provider.name}: skipped ({reason})")
+                    continue
+                self._record(
+                    "provider_attempt_started",
+                    attempted_provider=provider.name,
+                    model=getattr(provider, "model", None),
+                    provider_attempt=provider_attempt,
                 )
-                return raw
-            except Exception as exc:
-                provider_events = getattr(provider, "events", []) or []
-                self._events.extend(provider_events)
-                if hasattr(provider, "events"):
-                    provider.events.clear()
-                self._record("provider_failed", provider=provider.name, task=expected_task,
-                             error=f"{type(exc).__name__}: {exc}")
-                self._terminal_log(
-                    f"PROVIDER FAILED: {provider.name}; {type(exc).__name__}: {exc}. "
-                    "Trying the next configured provider if available."
-                )
-                errors.append(f"{provider.name}: {type(exc).__name__}: {exc}")
-        raise ProviderError(
-            "All configured LLM providers failed"
-            + (f" for task {expected_task!r}" if expected_task else "")
-            + ": " + " | ".join(errors)
-        )
+                original_provider_context = getattr(provider, "_event_context", {})
+                original_provider_sink = getattr(provider, "_audit_sink", None)
+                provider._event_context = attempt_context
+                provider._audit_sink = self._audit_sink
+                try:
+                    raw = provider.generate_json(prompt, max_output_tokens)
+                    parsed = json.loads(raw)
+                    if not isinstance(parsed, dict):
+                        raise ProviderError("Response is valid JSON but is not a JSON object")
+                    if expected_task is not None and parsed.get("task") != expected_task:
+                        raise ProviderError(
+                            f"Response JSON task mismatch: expected {expected_task!r}, got {parsed.get('task')!r}"
+                        )
+                    self._capture_provider_events(provider, attempt_context)
+                    self.last_provider = provider.name
+                    self.last_model = getattr(provider, "model", None)
+                    self._record(
+                        "provider_selected", selected=provider.name,
+                        model=self.last_model, provider_attempt=provider_attempt,
+                    )
+                    self._terminal_log(
+                        f"PROVIDER SELECTED: {provider.name}; model={self.last_model or 'unknown'}; "
+                        f"task={expected_task or 'unspecified'}."
+                    )
+                    return raw
+                except Exception as exc:
+                    self._capture_provider_events(provider, attempt_context)
+                    category = self._failure_category(exc)
+                    self._record(
+                        "provider_failed",
+                        attempted_provider=provider.name,
+                        model=getattr(provider, "model", None),
+                        provider_attempt=provider_attempt,
+                        error_type=type(exc).__name__,
+                        failure_category=category,
+                    )
+                    self._terminal_log(
+                        f"PROVIDER FAILED: {provider.name}; {type(exc).__name__}: {exc}. "
+                        "Trying the next configured provider if available."
+                    )
+                    errors.append(f"{provider.name}: {type(exc).__name__}: {exc}")
+                    if provider_index + 1 < len(self.providers):
+                        self._record(
+                            "provider_fallback",
+                            from_provider=provider.name,
+                            to_provider=self.providers[provider_index + 1].name,
+                            provider_attempt=provider_attempt,
+                            failure_category=category,
+                        )
+                finally:
+                    provider._event_context = original_provider_context
+                    provider._audit_sink = original_provider_sink
+            raise ProviderError(
+                "All configured LLM providers failed"
+                + (f" for task {expected_task!r}" if expected_task else "")
+                + ": " + " | ".join(errors)
+            )
+        finally:
+            self._event_context = previous_context
 
     def generate_json(self, prompt: str, max_output_tokens: int = 4096) -> str:
         return self._generate(prompt, max_output_tokens)

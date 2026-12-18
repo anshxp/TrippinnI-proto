@@ -45,6 +45,7 @@ class DailyQuotaTests(unittest.TestCase):
         self.assertTrue(provider.disabled_for_run)
         self.assertEqual(provider.disabled_reason, "daily_token_quota_exhausted")
         self.assertEqual(post.call_count, 1)
+        self.assertTrue(any(event.get("event") == "provider_cooldown" for event in provider.events))
         sleep.assert_not_called()
 
     def test_router_skips_provider_disabled_for_daily_quota(self):

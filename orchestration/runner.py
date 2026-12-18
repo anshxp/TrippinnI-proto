@@ -23,6 +23,48 @@ from quality.healthcare_semantic import HealthcareSemanticValidator
 from quality.preprocessing_integrity import PreprocessingIntegrityEvaluator
 
 
+def _summarize_provider_events(path: Path) -> dict[str, Any]:
+    """Summarize the append-only provider event log without loading prompts or secrets."""
+    event_counts: dict[str, int] = {}
+    provider_counts: dict[str, int] = {}
+    request_ids = set()
+    failed = fallback = retries = cooldowns = 0
+    if path.is_file():
+        with path.open("r", encoding="utf-8") as stream:
+            for line in stream:
+                try:
+                    event = json.loads(line)
+                except (json.JSONDecodeError, TypeError):
+                    continue
+                name = str(event.get("event", "unknown"))
+                provider = str(
+                    event.get("attempted_provider")
+                    or event.get("selected")
+                    or event.get("from_provider")
+                    or event.get("provider")
+                    or "unknown"
+                )
+                event_counts[name] = event_counts.get(name, 0) + 1
+                provider_counts[provider] = provider_counts.get(provider, 0) + 1
+                if event.get("request_id"):
+                    request_ids.add(event["request_id"])
+                failed += int(name == "provider_failed")
+                fallback += int(name == "provider_fallback")
+                retries += int(name == "rate_limit_retry")
+                cooldowns += int(name == "provider_cooldown")
+    return {
+        "event_log": str(path),
+        "event_count": sum(event_counts.values()),
+        "request_count": len(request_ids),
+        "event_counts": event_counts,
+        "provider_event_counts": provider_counts,
+        "provider_failures": failed,
+        "provider_fallbacks": fallback,
+        "rate_limit_retries": retries,
+        "provider_cooldowns": cooldowns,
+    }
+
+
 def _derive_evaluation_gate(data_quality: dict[str, Any]) -> dict[str, Any]:
     """Decide convergence from completed before/after evidence, not LLM readiness alone."""
     if data_quality.get("status") != "completed":
@@ -111,6 +153,16 @@ def run_langgraph_dataset_workflow(
         else selector.provider
     )
     planner = HostedLLMPlanner(provider=action_provider)
+    provider_event_path = audit_dir / "provider_events.jsonl"
+    provider_event_summary_path = audit_dir / "provider_events_summary.json"
+    for provider, component in (
+        (selector.provider, "table_selection"),
+        (action_provider, "preprocessing_planning"),
+    ):
+        if isinstance(provider, ProviderRouter):
+            provider.set_audit_sink(
+                provider_event_path, run_id=run_id, component=component
+            )
     specs, _ = build_action_registry()
     if not config.PREPROCESSING_ALLOW_IMPUTATION:
         specs = [spec for spec in specs if spec.name != "median_imputation"]
@@ -798,6 +850,8 @@ def run_langgraph_dataset_workflow(
         "source_files": initial_state["source_files"],
         "run_config": initial_state["run_config"],
         "status": "resumable" if resume_run_id else "running",
+        "provider_event_log": str(provider_event_path),
+        "provider_event_summary": str(provider_event_summary_path),
     }
     if not resume_run_id and checkpoint_path.exists():
         raise FileExistsError(f"Checkpoint already exists for run {run_id!r}; use resume_run_id to continue it.")
@@ -822,6 +876,9 @@ def run_langgraph_dataset_workflow(
             final_state = graph.invoke(None, checkpoint_config)
         else:
             final_state = graph.invoke(initial_state, checkpoint_config)
+
+    provider_event_summary = _summarize_provider_events(provider_event_path)
+    _write_json(provider_event_summary_path, provider_event_summary)
 
     completed = final_state.get("completed_tables", [])
     results = {}
@@ -851,6 +908,9 @@ def run_langgraph_dataset_workflow(
             "table_selection": getattr(selector.provider, "preferred_provider", None),
             "preprocessing_plan": getattr(action_provider, "preferred_provider", None),
         },
+        "provider_event_log": str(provider_event_path),
+        "provider_event_summary": str(provider_event_summary_path),
+        "provider_event_counts": provider_event_summary,
         "files": results,
         "cross_table_integrity": final_state.get("cross_table_integrity", {}),
         "cross_table_integrity_report": final_state.get("cross_table_integrity_path", ""),
