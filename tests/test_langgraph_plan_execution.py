@@ -122,7 +122,7 @@ class TablePlanTests(unittest.TestCase):
         self.assertEqual(len(processed), 3)
         self.assertTrue(any(column.startswith("__isolation_forest_anomaly_flag_") for column in processed.columns))
 
-    def test_chunk_failure_does_not_corrupt_union_output_schema(self):
+    def test_failed_chunk_prevents_publication_of_partial_dataset(self):
         frame = pd.DataFrame({"value": [float(x) for x in range(20)] + [100.0, 101.0, 102.0]})
         plan = {"actions": [{
             "action": "isolation_forest_flags",
@@ -132,24 +132,69 @@ class TablePlanTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as temp:
             source = Path(temp) / "source.csv"
+            output_dir = Path(temp) / "out"
             frame.to_csv(source, index=False)
             result = run_csv_with_plan(
                 source,
                 plan=plan,
-                output_dir=Path(temp) / "out",
+                output_dir=output_dir,
                 chunksize=20,
                 max_rows=23,
                 archive_dir=Path(temp) / "archive",
                 run_id="unit",
             )
-            output = pd.read_csv(result["output_file"])
 
-        self.assertEqual(result["rows_processed"], 23)
-        self.assertEqual(len(output), 23)
-        self.assertIn("__isolation_forest_anomaly_flag_", " ".join(output.columns))
-        self.assertEqual(result["failed_chunks"], 1)
-        self.assertEqual(result["status"], "partial")
-        self.assertEqual(result["llm_calls_during_chunk_execution"], 0)
+            self.assertEqual(result["rows_processed"], 23)
+            self.assertEqual(result["chunks_processed"], 2)
+            self.assertEqual(result["completed_chunks"], 1)
+            self.assertEqual(result["failed_chunks"], 1)
+            self.assertEqual(result["status"], "partial")
+            self.assertIsNone(result["output_file"])
+            self.assertFalse(result["output_published"])
+            self.assertFalse((output_dir / "source_processed.csv").exists())
+            self.assertEqual(len(list((output_dir / "chunks").glob("*.csv"))), 2)
+            self.assertEqual(result["llm_calls_during_chunk_execution"], 0)
+            pd.testing.assert_frame_equal(pd.read_csv(source), frame)
+
+            report = json.loads(Path(result["summary_report"]).read_text(encoding="utf-8"))
+            self.assertIsNone(report["output_file"])
+            self.assertFalse(report["output_published"])
+            self.assertTrue(all(item.get("chunk_file") for item in report["chunks"]))
+
+    def test_successful_chunks_publish_one_complete_output(self):
+        frame = pd.DataFrame({"value": [1.0, 2.0, 3.0, 100.0]})
+        plan = {"actions": [{
+            "action": "flag_iqr_outliers",
+            "parameters": {"columns": ["value"]},
+            "rationale": "Flag extreme values without deleting measurements.",
+            "calibration": {"value": {"lower": -100.0, "upper": 50.0}},
+        }]}
+
+        with tempfile.TemporaryDirectory() as temp:
+            source = self._write_source(temp, frame)
+            result = run_csv_with_plan(
+                source,
+                plan=plan,
+                output_dir=Path(temp) / "out",
+                chunksize=2,
+                max_rows=4,
+                archive_dir=Path(temp) / "archive",
+                run_id="success",
+            )
+            self.assertEqual(result["status"], "completed")
+            self.assertTrue(result["output_published"])
+            self.assertTrue(Path(result["output_file"]).is_file())
+            self.assertEqual(result["completed_chunks"], 2)
+            self.assertEqual(result["failed_chunks"], 0)
+            output = pd.read_csv(result["output_file"])
+            self.assertEqual(len(output), 4)
+            self.assertIn("value__iqr_outlier_flag", output.columns)
+
+    @staticmethod
+    def _write_source(directory, frame):
+        source = Path(directory) / "source.csv"
+        frame.to_csv(source, index=False)
+        return source
 
 
 if __name__ == "__main__":

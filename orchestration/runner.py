@@ -506,7 +506,11 @@ def run_langgraph_dataset_workflow(
     def profile_after(state):
         table = state["current_table"]
         result = state.get("execution_result") or {}
-        processed = result.get("output_file") or state.get("current_working_path")
+        # Never label the original/current input as an after-profile when
+        # execution failed or produced only diagnostic chunk artifacts.
+        if result.get("status") != "completed":
+            return {"post_profile": {}, "post_profile_path": ""}
+        processed = result.get("output_file")
         if not processed or not Path(processed).is_file():
             return {"post_profile": {}, "post_profile_path": ""}
         frame = read_prefix(processed, config.PREPROCESSING_MAX_ROWS)

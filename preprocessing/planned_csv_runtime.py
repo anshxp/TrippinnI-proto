@@ -39,8 +39,14 @@ def run_csv_with_plan(
     action_log_path = archive / f"{run_id}_planned_action_log.jsonl"
     chunk_root = destination / "chunks"
     chunk_root.mkdir(parents=True, exist_ok=True)
+    for stale_chunk in chunk_root.glob(f"{stem}_{run_id}_chunk_*.csv"):
+        stale_chunk.unlink()
     if temporary.exists():
         temporary.unlink()
+    # This path is owned by this run/iteration. Remove a stale artifact left by
+    # an interrupted attempt so it cannot be mistaken for the current result.
+    if output_path.exists():
+        output_path.unlink()
     if action_log_path.exists():
         action_log_path.unlink()
 
@@ -96,6 +102,7 @@ def run_csv_with_plan(
             chunks.append({
                 "chunk": chunk_number,
                 "rows": len(frame),
+                "chunk_file": str(chunk_path.resolve()),
                 "status": result["status"],
                 "output_columns": header,
                 "actions": result.get("actions", []),
@@ -104,36 +111,47 @@ def run_csv_with_plan(
             del frame, processed, result
             gc.collect()
 
-        if not chunk_paths:
-            pd.read_csv(source, nrows=0).to_csv(temporary, index=False)
-        else:
-            for index, chunk_path in enumerate(chunk_paths):
-                output_chunk = pd.read_csv(
-                    chunk_path, low_memory=False,
-                    dtype=code_column_dtypes(chunk_path),
-                )
-                output_chunk = output_chunk.reindex(columns=output_columns)
-                output_chunk.to_csv(
-                    temporary,
-                    mode="a" if index else "w",
-                    header=index == 0,
-                    index=False,
-                )
-                del output_chunk
-                gc.collect()
-        temporary.replace(output_path)
+        completed_chunks = chunk_number - failed_chunks
+        status = (
+            "completed" if failed_chunks == 0
+            else ("partial" if completed_chunks > 0 else "failed")
+        )
+
+        # Publish a consolidated CSV only when every chunk completed. Failed
+        # chunks remain under chunks/ for diagnosis, but no mixed-success
+        # dataset is exposed as a processed output.
+        if status == "completed":
+            if not chunk_paths:
+                pd.read_csv(source, nrows=0).to_csv(temporary, index=False)
+            else:
+                for index, chunk_path in enumerate(chunk_paths):
+                    output_chunk = pd.read_csv(
+                        chunk_path, low_memory=False,
+                        dtype=code_column_dtypes(chunk_path),
+                    )
+                    output_chunk = output_chunk.reindex(columns=output_columns)
+                    output_chunk.to_csv(
+                        temporary,
+                        mode="a" if index else "w",
+                        header=index == 0,
+                        index=False,
+                    )
+                    del output_chunk
+                    gc.collect()
+            temporary.replace(output_path)
     except Exception:
         if temporary.exists():
             temporary.unlink()
         raise
-
-    status = "completed" if failed_chunks == 0 else ("partial" if failed_chunks < chunk_number else "failed")
     schema_signatures = {tuple(item.get("output_columns", [])) for item in chunks}
     report = {
         "status": status,
         "run_id": run_id,
         "input_file": str(source.resolve()),
-        "output_file": str(output_path.resolve()),
+        "output_file": str(output_path.resolve()) if status == "completed" else None,
+        "output_published": status == "completed",
+        "diagnostic_chunk_directory": str(chunk_root.resolve()),
+        "completed_chunks": chunk_number - failed_chunks,
         "row_limit": max_rows,
         "chunksize": chunksize,
         "rows_processed": rows_processed,

@@ -8,7 +8,8 @@ on:
     branches:
       - LLM-guided-repeated-actions
       - langgraph-integration
-      - fix/ehr-integrity-and-convergence
+      - feature/provider-event-audit
+      - fix/atomic-chunk-failure
 
 jobs:
   langgraph-tests:
