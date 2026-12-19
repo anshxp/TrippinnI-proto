@@ -20,7 +20,10 @@ def test_random_priority_sample_includes_rows_beyond_initial_prefix():
     assert sampler.rows_seen == 300
     assert sample["row_id"].max() > 100
     assert sample["row_id"].min() < 200
-    assert sampler.metadata()["sampling_design"] == "uniform_without_replacement"
+    assert (
+        sampler.metadata()["sampling_design"]
+        == "uniform_without_replacement_within_provided_scope"
+    )
 
 
 def test_random_priority_sample_is_reproducible_and_chunk_boundary_independent():

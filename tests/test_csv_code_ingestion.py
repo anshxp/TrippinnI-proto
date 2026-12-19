@@ -32,7 +32,10 @@ def test_chunk_runtime_preserves_leading_zero_codes_after_output_reassembly(tmp_
     from preprocessing.planned_csv_runtime import run_csv_with_plan
 
     source = tmp_path / "source.csv"
-    source.write_text("icd_code,icd_version\\n00123,9\\n0456,9\\n", encoding="utf-8")
+    source.write_text(
+        "icd_code,icd_version\n00123,9\n0456,9\n",
+        encoding="utf-8",
+    )
 
     result = run_csv_with_plan(
         source,
