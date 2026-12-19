@@ -371,10 +371,32 @@ Optional `.env` controls (defaults shown):
 Groq token pacing is an estimate, not an exact provider token counter; actual usage and account limits can differ. The provider's 429 response remains authoritative. Hosted analysis sends aggregate profiling/schema metadata, not source rows. Do not include direct identifiers, free-text clinical notes, or patient-level records in prompts.
 
 
-## Sequential LLM-guided preprocessing
+## Sequential LangGraph-guided preprocessing
 
-The LLM-guided run builds the global file/column schema inventory once, then asks the hosted provider to select exactly one next table. That table is processed before the next selection request is made. The selected table's post-preprocessing profile is included in the next selection context. One run is limited to five selected tables by default; override with `TRIPPINNI_LLM_GUIDED_MAX_FILES`.
+The sequential EHR preprocessing workflow is orchestrated by LangGraph. The graph owns workflow state, conditional routing and local SQLite checkpoints; existing TrippinnI components remain responsible for profiling, hosted-provider calls, action validation, deterministic execution and audit generation.
 
-For each selected CSV/CSV.GZ table, the local registered-action preprocessing runtime profiles each bounded chunk, asks its local planner to select one permitted action, executes it, and profiles the changed chunk again before deciding on another action. The hosted Gemini/Groq provider is used for table sequencing; the local Ollama planner remains responsible for individual preprocessing actions. The original source file is not overwritten. Before/after profiles and a sequential run report are written under `outputs/llm_guided/`.
+The graph runs the following stages:
 
-This five-table limit applies to the LLM-selected preprocessing workflow. The existing dataset-wide profiling and quality-detection stages inspect the first 20,000 rows (or all rows when shorter) of all discovered tables before this workflow starts. Sequential preprocessing uses the same first-20,000-row prefix, split into bounded chunks; its per-action profile therefore describes the current chunk, while the file-level before/after profiles describe the full processed prefix. The separate `TRIPPINNI_PREPROCESSING_MAX_ROWS` setting applies to the legacy standalone preprocessing path, not this sequential workflow. Actions marked `requires_approval` are recorded as `approval_required` and are not executed automatically.
+1. Build the global file/column schema map and use existing aggregate profile reports.
+2. Ask the hosted Gemini/Groq table-selection agent to choose one remaining table.
+3. Profile the selected table using the first 20,000 rows (or all rows when shorter).
+4. Ask the hosted preprocessing planner for one structured plan for that table. The plan contains up to `TRIPPINNI_PREPROCESSING_MAX_ITERATIONS` registered actions.
+5. Validate every action and parameter locally against the action registry, actual columns and protected identifier/time fields. Invalid plans receive at most one bounded correction attempt.
+6. Execute the same validated plan in local Python across every CSV chunk. **No LLM calls occur inside the chunk loop.**
+7. Re-profile the processed prefix, evaluate structural preservation, and write per-table and run-level audit reports.
+8. Continue to the next table, up to `TRIPPINNI_LLM_GUIDED_MAX_FILES` (default 5).
+
+The source file is never overwritten. The workflow continues to use `PROFILE_MAX_ROWS=20000` as the profiling and preprocessing prefix cap. Identifiers and temporal fields are protected from value transformations. Actions requiring approval are fail-closed and are not executed unless an approval state is supplied.
+
+### LangGraph artifacts
+
+- Workflow checkpoints: `outputs/llm_guided/guidance/checkpoints/<run_id>.sqlite`
+- Mermaid graph visualization: `outputs/llm_guided/guidance/runs/<run_id>/workflow_graph.mmd`
+- Table-level plans and audit reports: `outputs/llm_guided/guidance/runs/<run_id>/audit/`
+- Before/after profiles: `outputs/llm_guided/guidance/runs/<run_id>/profiling/`
+- Processed CSV and per-chunk execution report: `outputs/llm_guided/guidance/runs/<run_id>/sequential_preprocessing/`
+- Final sequential report: `outputs/llm_guided/guidance/sequential_run_report.json`
+
+SQLite checkpointing is intended for local, single-process development and demonstrations. A multi-worker deployment should use a shared production checkpointer such as PostgreSQL. Graph state stores metadata and artifact paths, not patient-level DataFrames or clinical notes.
+
+The provider router also disables a provider for the remainder of the run after an explicit daily-token-quota exhaustion response, avoiding repeated waits/retries against an exhausted TPD quota. Temporary rate limits and transient errors retain bounded retry/failover handling. The standalone legacy `preprocessing.csv_runtime` entry point remains separate; the sequential LangGraph workflow uses `preprocessing.planned_csv_runtime` for deterministic plan execution.

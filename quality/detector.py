@@ -12,6 +12,7 @@ from detectors.advanced_quality_detector import AdvancedQualityDetector
 from models.detector_result import DetectorResult
 from models.quality_result import QualityResult
 from quality.quality_score import QualityScore
+from quality.healthcare_semantic import HealthcareSemanticValidator
 from rule_engine.rule_validator import RuleValidator
 
 
@@ -24,6 +25,7 @@ class QualityDetector:
             DuplicateDetector(),
             DatatypeDetector(),
             RuleValidator(),
+            HealthcareSemanticValidator(),
             OutlierDetector(),
             AdvancedQualityDetector(),
         ]
