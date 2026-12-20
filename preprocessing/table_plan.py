@@ -5,6 +5,7 @@ import json
 from typing import Any
 
 from preprocessing.agent import ActionSpec
+from preprocessing.plan_executor import is_protected_column
 
 
 def _parse_and_validate_plan(raw: str, *, max_actions: int) -> dict[str, Any]:
@@ -50,6 +51,19 @@ def _parse_and_validate_plan(raw: str, *, max_actions: int) -> dict[str, Any]:
     return result
 
 
+def _outlier_column_policy(profile: dict[str, Any]) -> tuple[list[str], list[str]]:
+    """Return numeric columns eligible for outlier analysis and protected numeric columns."""
+    columns = profile.get("columns") or {}
+    numeric = [
+        str(name)
+        for name, details in columns.items()
+        if isinstance(details, dict) and "numeric_summary" in details
+    ]
+    protected = sorted(name for name in numeric if is_protected_column(name))
+    eligible = sorted(name for name in numeric if not is_protected_column(name))
+    return eligible, protected
+
+
 def generate_table_plan(
     provider: Any,
     profile: dict[str, Any],
@@ -82,6 +96,7 @@ def generate_table_plan(
         }
         for item in actions
     ]
+    eligible_numeric_columns, protected_numeric_columns = _outlier_column_policy(profile)
     base_prompt = (
         "You are TrippinnI's EHR preprocessing planning agent. Create one "
         "coherent incremental preprocessing plan for the CURRENT table state. Return JSON only with keys "
@@ -96,8 +111,17 @@ def generate_table_plan(
         "foreign keys, timestamps, temporal ordering, repeated measurements and "
         "clinical meaning. Prefer flagging over deleting or overwriting. Do not "
         "select an action when evidence is insufficient. Actions requiring human "
-        "approval must remain marked as such. Reassess prior actions and evaluation feedback each round; do not repeat actions unless the latest evidence justifies them. An empty actions list is valid only when stop=true.\n"
+        "approval must remain marked as such. Reassess prior actions and evaluation feedback each round; do not repeat actions unless the latest evidence justifies them. An empty actions list is valid only when stop=true. "
+        "CRITICAL OUTLIER POLICY: For flag_iqr_outliers and isolation_forest_flags, "
+        "you may select columns ONLY from OUTLIER_ELIGIBLE_NUMERIC_COLUMNS below. "
+        "Never use identifiers, keys, dates, timestamps, or other protected columns "
+        "for outlier detection, even if they are numeric. If the eligible list is "
+        "empty, do not propose either outlier action; choose another justified "
+        "diagnostic action or stop. Do not infer eligibility from numeric dtype.
+"
         "TABLE_PROFILE=" + json.dumps(profile, ensure_ascii=False, separators=(",", ":"), default=str) +
+        "\nOUTLIER_ELIGIBLE_NUMERIC_COLUMNS=" + json.dumps(eligible_numeric_columns, ensure_ascii=False) +
+        "\nPROTECTED_NUMERIC_COLUMNS=" + json.dumps(protected_numeric_columns, ensure_ascii=False) +
         "\nAVAILABLE_ACTIONS=" + json.dumps(catalog, ensure_ascii=False, separators=(",", ":"), default=str) +
         "\nCONTEXT_METADATA=" + json.dumps(context_metadata or {}, ensure_ascii=False, separators=(",", ":"), default=str)
     )
