@@ -26,7 +26,7 @@ class OutlierPlannerColumnPolicyTests(unittest.TestCase):
     def setUp(self):
         self.actions, _ = build_action_registry()
 
-    def test_numeric_identifiers_are_excluded_from_outlier_candidates(self):
+    def test_numeric_identifiers_are_excluded_and_eligible_columns_are_enum_constrained(self):
         frame = pd.DataFrame({
             "subject_id": [1, 2, 3],
             "hadm_id": [11, 12, 13],
@@ -46,9 +46,10 @@ class OutlierPlannerColumnPolicyTests(unittest.TestCase):
             'PROTECTED_NUMERIC_COLUMNS=["hadm_id", "subject_id", "transfer_id"]',
             provider.prompt,
         )
-        self.assertIn("If the eligible list is empty, do not propose either outlier action", provider.prompt)
+        self.assertGreaterEqual(provider.prompt.count('"enum": ["measurement_value"]'), 2)
+        self.assertIn("parameter schemas also enumerate the permitted columns", provider.prompt)
 
-    def test_empty_eligible_list_is_explicitly_supplied_to_planner(self):
+    def test_no_outlier_actions_are_exposed_when_table_has_no_eligible_numeric_columns(self):
         frame = pd.DataFrame({
             "subject_id": [1, 2, 3],
             "hadm_id": [11, 12, 13],
@@ -63,6 +64,9 @@ class OutlierPlannerColumnPolicyTests(unittest.TestCase):
             'PROTECTED_NUMERIC_COLUMNS=["hadm_id", "subject_id", "transfer_id"]',
             provider.prompt,
         )
+        self.assertNotIn('"name": "flag_iqr_outliers"', provider.prompt)
+        self.assertNotIn('"name": "isolation_forest_flags"', provider.prompt)
+        self.assertIn("both outlier actions are intentionally absent from AVAILABLE_ACTIONS", provider.prompt)
 
 
 if __name__ == "__main__":
