@@ -154,3 +154,9 @@ LLM_GUIDED_ENABLED = os.getenv("TRIPPINNI_LLM_GUIDED_ENABLED", "0").strip().lowe
 LLM_GUIDED_PREFIX_ROWS = MAX_SOURCE_PREFIX_ROWS
 # Maximum tables selected and preprocessed by one LLM-guided run.
 LLM_GUIDED_MAX_FILES = int(os.getenv("TRIPPINNI_LLM_GUIDED_MAX_FILES", "5"))
+# Optional exact catalog allowlist for the LangGraph workflow. Empty preserves legacy behavior.
+LLM_GUIDED_TABLES = tuple(
+    name.strip() for name in os.getenv("TRIPPINNI_LLM_GUIDED_TABLES", "").split(",") if name.strip()
+)
+# In strict batch mode the LLM may choose ordering, but cannot stop before all allowlisted tables are attempted.
+LLM_GUIDED_REQUIRE_ALL_TABLES = os.getenv("TRIPPINNI_LLM_GUIDED_REQUIRE_ALL_TABLES", "0").strip().lower() in {"1", "true", "yes"}

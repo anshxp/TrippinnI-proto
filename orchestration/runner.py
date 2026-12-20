@@ -246,15 +246,45 @@ def run_langgraph_dataset_workflow(
                 state.get("initial_profile_summaries", {}),
             )
         except Exception as exc:
-            errors = list(state.get("errors", []))
-            errors.append(f"__table_selection__: {type(exc).__name__}: {exc}")
-            history = list(state.get("selection_history", []))
-            history.append({"status": "failed", "stage": "table_selection",
-                            "error": f"{type(exc).__name__}: {exc}"})
-            print(f"[LANGGRAPH] table selection failed: {type(exc).__name__}: {exc}", flush=True)
-            return {"current_table": "STOP", "stop_reason": "table_selection_failed",
-                    "errors": errors, "selection_history": history}
+            if config.LLM_GUIDED_REQUIRE_ALL_TABLES and state.get("remaining_tables"):
+                # A strict batch must not lose required tables because the
+                # ordering provider is unavailable. Fall back to stable order.
+                table = list(state["remaining_tables"])[0]
+                decision = {
+                    "selected_file": table,
+                    "rationale": (
+                        "Strict batch fallback: table-selection provider failed "
+                        f"({type(exc).__name__}); selected the next remaining table "
+                        "in deterministic catalog order."
+                    ),
+                    "selection_fallback": "provider_unavailable",
+                }
+                print(
+                    f"[LANGGRAPH] table selection fallback after {type(exc).__name__}: {table}",
+                    flush=True,
+                )
+            else:
+                errors = list(state.get("errors", []))
+                errors.append(f"__table_selection__: {type(exc).__name__}: {exc}")
+                history = list(state.get("selection_history", []))
+                history.append({"status": "failed", "stage": "table_selection",
+                                "error": f"{type(exc).__name__}: {exc}"})
+                print(f"[LANGGRAPH] table selection failed: {type(exc).__name__}: {exc}", flush=True)
+                return {"current_table": "STOP", "stop_reason": "table_selection_failed",
+                        "errors": errors, "selection_history": history}
         table = decision["selected_file"]
+        if table == "STOP" and config.LLM_GUIDED_REQUIRE_ALL_TABLES:
+            # Strict batch mode treats the LLM as an ordering assistant, not as
+            # authority to omit required inputs. Continue with a stable fallback.
+            remaining = list(state.get("remaining_tables", []))
+            if remaining:
+                table = remaining[0]
+                decision["rationale"] = (
+                    "Strict batch mode requires every allowlisted table to be attempted; "
+                    "the LLM requested STOP, so the next remaining table was selected "
+                    "in deterministic catalog order."
+                )
+                decision["selection_fallback"] = "required_table_exhaustion"
         if table == "STOP":
             history = list(state.get("selection_history", []))
             history.append({"status": "stopped", "stage": "table_selection",
@@ -899,6 +929,7 @@ def run_langgraph_dataset_workflow(
             "profile_max_rows": int(config.PROFILE_MAX_ROWS),
             "preprocessing_max_rows": int(config.PREPROCESSING_MAX_ROWS),
             "max_table_iterations": max(1, int(config.PREPROCESSING_MAX_ITERATIONS)),
+            "require_all_tables": bool(config.LLM_GUIDED_REQUIRE_ALL_TABLES),
         },
         "max_files": max_files,
         "max_plan_retries": 1,

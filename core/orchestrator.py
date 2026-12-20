@@ -26,6 +26,31 @@ from context.context_engine import ContextEngine
 from detectors.cross_table_integrity_detector import CrossTableIntegrityDetector
 
 
+def select_llm_guided_source_files(
+    catalog_tables: dict[str, Path],
+    requested_tables: tuple[str, ...] | list[str],
+    max_files: int,
+) -> dict[str, Path]:
+    """Return the exact configured LangGraph input set, failing closed on mistakes."""
+    if not requested_tables:
+        return dict(catalog_tables)
+    requested = list(requested_tables)
+    if len(requested) != len(set(requested)):
+        raise ValueError("TRIPPINNI_LLM_GUIDED_TABLES contains duplicate table names.")
+    missing = sorted(set(requested) - set(catalog_tables))
+    if missing:
+        raise ValueError(
+            "Configured LLM-guided table(s) are missing from the loader catalog: "
+            + ", ".join(missing)
+        )
+    if len(requested) > max_files:
+        raise ValueError(
+            "TRIPPINNI_LLM_GUIDED_MAX_FILES must be at least the number of "
+            "TRIPPINNI_LLM_GUIDED_TABLES entries."
+        )
+    return {name: catalog_tables[name] for name in requested}
+
+
 class Orchestrator:
 
     def __init__(self):
@@ -275,6 +300,13 @@ class Orchestrator:
                     {name: path for name, path in catalog.tables.items()}
                     if catalog is not None else {}
                 )
+                source_files = select_llm_guided_source_files(
+                    source_files,
+                    config.LLM_GUIDED_TABLES,
+                    config.LLM_GUIDED_MAX_FILES,
+                )
+                if config.LLM_GUIDED_TABLES:
+                    print("LLM-guided strict table allowlist: " + ", ".join(source_files))
                 if not source_files:
                     print("LLM-guided preprocessing skipped: loader exposes no source-file catalog.")
                 else:
