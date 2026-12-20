@@ -275,6 +275,24 @@ class Orchestrator:
                     {name: path for name, path in catalog.tables.items()}
                     if catalog is not None else {}
                 )
+                if config.LLM_GUIDED_TABLES:
+                    requested_tables = list(config.LLM_GUIDED_TABLES)
+                    missing_tables = sorted(set(requested_tables) - set(source_files))
+                    if missing_tables:
+                        raise ValueError(
+                            "Configured LLM-guided table(s) are missing from the loader catalog: "
+                            + ", ".join(missing_tables)
+                        )
+                    if len(requested_tables) > config.LLM_GUIDED_MAX_FILES:
+                        raise ValueError(
+                            "TRIPPINNI_LLM_GUIDED_MAX_FILES must be at least the number of "
+                            "TRIPPINNI_LLM_GUIDED_TABLES entries."
+                        )
+                    source_files = {name: source_files[name] for name in requested_tables}
+                    print(
+                        "LLM-guided strict table allowlist: "
+                        + ", ".join(source_files)
+                    )
                 if not source_files:
                     print("LLM-guided preprocessing skipped: loader exposes no source-file catalog.")
                 else:
