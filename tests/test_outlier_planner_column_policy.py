@@ -46,7 +46,25 @@ class OutlierPlannerColumnPolicyTests(unittest.TestCase):
             'PROTECTED_NUMERIC_COLUMNS=["hadm_id", "subject_id", "transfer_id"]',
             provider.prompt,
         )
-        self.assertGreaterEqual(provider.prompt.count('"enum": ["measurement_value"]'), 2)
+        catalog_json = provider.prompt.split("AVAILABLE_ACTIONS=", 1)[1].split(
+            "\nCONTEXT_METADATA=", 1
+        )[0]
+        catalog = json.loads(catalog_json)
+        catalog_by_name = {item["name"]: item for item in catalog}
+
+        iqr_schema = catalog_by_name["flag_iqr_outliers"]["parameter_schema"]
+        iqr_properties = iqr_schema["properties"]
+        self.assertEqual(iqr_properties["column"]["enum"], ["measurement_value"])
+        self.assertEqual(
+            iqr_properties["columns"]["items"]["enum"],
+            ["measurement_value"],
+        )
+
+        isolation_schema = catalog_by_name["isolation_forest_flags"]["parameter_schema"]
+        self.assertEqual(
+            isolation_schema["properties"]["columns"]["items"]["enum"],
+            ["measurement_value"],
+        )
         self.assertIn("parameter schemas also enumerate the permitted columns", provider.prompt)
 
     def test_no_outlier_actions_are_exposed_when_table_has_no_eligible_numeric_columns(self):
