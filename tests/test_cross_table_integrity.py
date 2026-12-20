@@ -147,3 +147,23 @@ def test_cross_table_integrity_does_not_force_low_similarity_ml_match():
     assert stats["referential_coverage"] == 0.0
     assert stats["fk_to_pk_valid"] is False
     assert stats["ml_matches"] == {}
+
+
+def test_strict_mode_does_not_resolve_identifier_typos_with_fuzzy_matching():
+    graph = _graph_with_relationship()
+    datasets = {
+        "patients": pd.DataFrame({
+            "subject_id": ["patient-00123", "patient-00456", "patient-00999"]
+        }),
+        "admissions": pd.DataFrame({"subject_id": ["patient-00l23"]}),
+    }
+
+    result = CrossTableIntegrityDetector().detect(
+        datasets, graph, allow_fuzzy_matches=False
+    )
+
+    stats = next(iter(result.statistics.values()))
+    assert stats["orphan_rows"] == 1
+    assert stats["ml_recovered_rows"] == 0
+    assert stats["fuzzy_matching_allowed"] is False
+    assert stats["fk_to_pk_valid"] is False

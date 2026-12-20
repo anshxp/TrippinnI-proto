@@ -1,12 +1,15 @@
 import json
 import os
+import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 from llm_guided.providers import GroqProvider, ProviderRouter
 
 
 class _Response:
+    status_code = 200
     ok = True
     text = ""
 
@@ -22,6 +25,8 @@ class _StubProvider:
         self.name = name
         self.payload = payload
         self.called = False
+        self.events = []
+        self.model = f"{name}-test-model"
 
     def generate_json(self, prompt, max_output_tokens=4096):
         self.called = True
@@ -42,6 +47,39 @@ class ProviderTests(unittest.TestCase):
         self.assertEqual(result["task"], "schema")
         self.assertTrue(first.called)
         self.assertTrue(second.called)
+
+    def test_router_persists_correlated_failure_fallback_and_selection_events(self):
+        first = _StubProvider("gemini", {"task": "wrong"})
+        second = _StubProvider("groq", {"task": "schema"})
+        with patch.dict(os.environ, {
+            "GEMINI_API_KEY": "test-gemini-key",
+            "GROQ_API_KEY": "test-groq-key",
+        }):
+            router = ProviderRouter(preferred_provider="gemini")
+        router.providers = [first, second]
+
+        with tempfile.TemporaryDirectory() as directory:
+            event_path = Path(directory) / "audit" / "provider_events.jsonl"
+            router.set_audit_sink(event_path, run_id="run-test", component="table_selection")
+            self.assertTrue(event_path.exists(), "set_audit_sink must create the JSONL file")
+            result = json.loads(
+                router.generate_json_validated("sensitive prompt text", expected_task="schema")
+            )
+            event_log_text = event_path.read_text(encoding="utf-8")
+            events = [json.loads(line) for line in event_log_text.splitlines()]
+
+        self.assertEqual(result["task"], "schema")
+        self.assertEqual(router.last_provider, "groq")
+        names = [event["event"] for event in events]
+        self.assertIn("provider_attempt_started", names)
+        self.assertIn("provider_failed", names)
+        self.assertIn("provider_fallback", names)
+        self.assertIn("provider_selected", names)
+        self.assertEqual({event["run_id"] for event in events}, {"run-test"})
+        self.assertEqual({event["component"] for event in events}, {"table_selection"})
+        self.assertEqual(len({event["request_id"] for event in events}), 1)
+        self.assertNotIn("sensitive prompt text", event_log_text)
+        self.assertTrue(all("api_key" not in event for event in events))
 
     def test_groq_uses_current_completion_and_json_mode_parameters(self):
         response = _Response({

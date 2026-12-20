@@ -47,7 +47,7 @@ def _numeric_columns(df: pd.DataFrame) -> list[str]:
     ]
 
 
-def validate_action_parameters(df: pd.DataFrame, action_name: str, parameters: dict[str, Any]) -> dict[str, Any]:
+def validate_action_parameters(df: pd.DataFrame, action_name: str, parameters: dict[str, Any], *, allow_small_sample: bool = False) -> dict[str, Any]:
     """Validate and normalize planner parameters before a handler can execute."""
     if not isinstance(parameters, dict):
         raise ValueError("Action parameters must be a JSON object.")
@@ -105,7 +105,7 @@ def validate_action_parameters(df: pd.DataFrame, action_name: str, parameters: d
             raise ValueError("contamination must be between 0.001 and 0.1")
         numeric_frame = df[columns].apply(pd.to_numeric, errors="coerce")
         complete_rows = int(numeric_frame.notna().all(axis=1).sum())
-        if complete_rows < 20:
+        if complete_rows < 20 and not allow_small_sample:
             raise ValueError(f"Isolation Forest requires at least 20 complete rows; found {complete_rows}.")
         return {"columns": sorted(columns), "contamination": contamination}
 
@@ -124,12 +124,19 @@ def iqr_flags(df, *, parameters, **kwargs):
     total_flagged = 0
     for column in normalized["columns"]:
         series = out[column]
-        q1 = series.quantile(0.25)
-        q3 = series.quantile(0.75)
-        spread = q3 - q1
+        calibration = (kwargs.get("calibration") or {}).get(column)
+        if calibration is not None:
+            lower = calibration.get("lower")
+            upper = calibration.get("upper")
+        else:
+            q1 = series.quantile(0.25)
+            q3 = series.quantile(0.75)
+            spread = q3 - q1
+            lower = q1 - 1.5 * spread if pd.notna(spread) and spread != 0 else None
+            upper = q3 + 1.5 * spread if pd.notna(spread) and spread != 0 else None
         flags = (
-            ((series < q1 - 1.5 * spread) | (series > q3 + 1.5 * spread)).fillna(False)
-            if pd.notna(spread) and spread != 0
+            ((series < lower) | (series > upper)).fillna(False)
+            if lower is not None and upper is not None
             else pd.Series(False, index=df.index)
         )
         flag_column = f"{column}__iqr_outlier_flag"
@@ -146,20 +153,26 @@ def iqr_flags(df, *, parameters, **kwargs):
 
 
 def isolation_forest(df, *, parameters, **kwargs):
-    normalized = validate_action_parameters(df, "isolation_forest_flags", parameters)
+    normalized = validate_action_parameters(
+        df, "isolation_forest_flags", parameters,
+        allow_small_sample=kwargs.get("calibration_model") is not None,
+    )
     cols = normalized["columns"]
     frame = df[cols].apply(pd.to_numeric, errors="coerce")
     valid = frame.notna().all(axis=1)
-    if int(valid.sum()) < 20:
-        raise ValueError("Isolation Forest requires at least 20 complete rows")
-    model = IsolationForest(
-        n_estimators=100,
-        contamination=normalized["contamination"],
-        random_state=42,
-        n_jobs=1,
-    )
+    if int(valid.sum()) < 20 and kwargs.get("calibration_model") is None:
+        raise ValueError("Isolation Forest requires at least 20 complete rows when fitting a new model")
+    model = kwargs.get("calibration_model")
+    if model is None:
+        model = IsolationForest(
+            n_estimators=100,
+            contamination=normalized["contamination"],
+            random_state=42,
+            n_jobs=1,
+        )
+        model.fit(frame.loc[valid])
     flags = pd.Series(False, index=df.index)
-    flags.loc[valid] = model.fit_predict(frame.loc[valid]) == -1
+    flags.loc[valid] = model.predict(frame.loc[valid]) == -1
     out = df.copy(deep=True)
     signature = json.dumps(normalized, sort_keys=True, separators=(",", ":"))
     suffix = hashlib.sha256(signature.encode("utf-8")).hexdigest()[:8]
@@ -179,7 +192,9 @@ def median_imputation(df, *, parameters, archive_dir, run_id, action_id, **kwarg
     missing=df[c].isna(); count=int(missing.sum())
     if count == 0: return _result(df.copy(deep=True),"No missing values; no change.")
     if df[c].notna().sum()==0: raise ValueError("Cannot impute an all-missing column")
-    value=float(df[c].median()); root=Path(archive_dir)/"removed_or_replaced"; root.mkdir(parents=True,exist_ok=True)
+    calibration = kwargs.get("calibration") or {}
+    value = float(calibration["fill_value"]) if "fill_value" in calibration else float(df[c].median())
+    root=Path(archive_dir)/"removed_or_replaced"; root.mkdir(parents=True,exist_ok=True)
     path=root/f"{run_id}_changes.jsonl"
     with path.open("a",encoding="utf-8") as f:
         for pos in range(len(df)):
