@@ -8,6 +8,9 @@ from preprocessing.agent import ActionSpec
 from preprocessing.plan_executor import is_protected_column
 
 
+_OUTLIER_ACTIONS = {"flag_iqr_outliers", "isolation_forest_flags"}
+
+
 def _parse_and_validate_plan(raw: str, *, max_actions: int) -> dict[str, Any]:
     """Parse and enforce the complete planner response contract."""
     try:
@@ -64,6 +67,41 @@ def _outlier_column_policy(profile: dict[str, Any]) -> tuple[list[str], list[str
     return eligible, protected
 
 
+def _planner_action_catalog(
+    actions: list[ActionSpec],
+    eligible_numeric_columns: list[str],
+) -> list[dict[str, Any]]:
+    """Constrain outlier action schemas to safe columns before calling the LLM."""
+    catalog = []
+    for item in actions:
+        if item.name in _OUTLIER_ACTIONS and not eligible_numeric_columns:
+            # Do not expose an unusable action when the table has no safe targets.
+            continue
+
+        schema = json.loads(json.dumps(item.parameter_schema or {"type": "object"}))
+        if item.name == "flag_iqr_outliers":
+            properties = schema.setdefault("properties", {})
+            if "column" in properties:
+                properties["column"]["enum"] = eligible_numeric_columns
+            if "columns" in properties:
+                properties["columns"].setdefault("items", {})["enum"] = eligible_numeric_columns
+        elif item.name == "isolation_forest_flags":
+            properties = schema.setdefault("properties", {})
+            properties.setdefault("columns", {}).setdefault("items", {})[
+                "enum"
+            ] = eligible_numeric_columns
+
+        catalog.append({
+            "name": item.name,
+            "module": item.module,
+            "description": item.description,
+            "risk": item.risk,
+            "requires_approval": item.requires_approval,
+            "parameter_schema": schema,
+        })
+    return catalog
+
+
 def generate_table_plan(
     provider: Any,
     profile: dict[str, Any],
@@ -85,18 +123,8 @@ def generate_table_plan(
     if max_response_corrections < 0:
         raise ValueError("max_response_corrections cannot be negative")
 
-    catalog = [
-        {
-            "name": item.name,
-            "module": item.module,
-            "description": item.description,
-            "risk": item.risk,
-            "requires_approval": item.requires_approval,
-            "parameter_schema": item.parameter_schema or {"type": "object"},
-        }
-        for item in actions
-    ]
     eligible_numeric_columns, protected_numeric_columns = _outlier_column_policy(profile)
+    catalog = _planner_action_catalog(actions, eligible_numeric_columns)
     base_prompt = (
         "You are TrippinnI's EHR preprocessing planning agent. Create one "
         "coherent incremental preprocessing plan for the CURRENT table state. Return JSON only with keys "
@@ -114,11 +142,11 @@ def generate_table_plan(
         "approval must remain marked as such. Reassess prior actions and evaluation feedback each round; do not repeat actions unless the latest evidence justifies them. An empty actions list is valid only when stop=true. "
         "CRITICAL OUTLIER POLICY: For flag_iqr_outliers and isolation_forest_flags, "
         "you may select columns ONLY from OUTLIER_ELIGIBLE_NUMERIC_COLUMNS below. "
-        "Never use identifiers, keys, dates, timestamps, or other protected columns "
-        "for outlier detection, even if they are numeric. If the eligible list is "
-        "empty, do not propose either outlier action; choose another justified "
-        "diagnostic action or stop. Do not infer eligibility from numeric dtype.
-"
+        "Their parameter schemas also enumerate the permitted columns. Never use "
+        "identifiers, keys, dates, timestamps, or other protected columns for "
+        "outlier detection, even if they are numeric. If the eligible list is "
+        "empty, both outlier actions are intentionally absent from AVAILABLE_ACTIONS. "
+        "Do not infer eligibility from numeric dtype.\n"
         "TABLE_PROFILE=" + json.dumps(profile, ensure_ascii=False, separators=(",", ":"), default=str) +
         "\nOUTLIER_ELIGIBLE_NUMERIC_COLUMNS=" + json.dumps(eligible_numeric_columns, ensure_ascii=False) +
         "\nPROTECTED_NUMERIC_COLUMNS=" + json.dumps(protected_numeric_columns, ensure_ascii=False) +
