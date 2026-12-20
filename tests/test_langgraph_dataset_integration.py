@@ -213,5 +213,155 @@ class LangGraphDatasetIntegrationTests(unittest.TestCase):
             self.assertEqual(result["preprocessing_row_limit"], 2)
 
 
+    def test_transient_planner_failure_retries_without_reexecuting_completed_iteration(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            source = root / "table_a.csv"
+            pd.DataFrame({
+                "record_id": [1, 2, 3, 4, 5],
+                "value": [1.0, 2.0, 3.0, 4.0, 100.0],
+            }).to_csv(source, index=False)
+
+            class FlakyProvider(_SequenceProvider):
+                def __init__(self):
+                    super().__init__()
+                    self.plan_calls = 0
+                    self.plan_responses = [
+                        {
+                            "actions": [{
+                                "action": "flag_iqr_outliers",
+                                "parameters": {"columns": ["value"]},
+                                "rationale": "Flag the observed numeric extreme.",
+                            }],
+                            "rationale": "A diagnostic flag is justified.",
+                            "stop": False,
+                            "readiness_status": "needs_work",
+                        },
+                        {
+                            "actions": [],
+                            "rationale": "No further safe action is justified.",
+                            "stop": True,
+                            "readiness_status": "ideal",
+                            "stop_reason": "preprocessing_objective_met",
+                        },
+                    ]
+
+                def generate_json(self, prompt, max_output_tokens=4096):
+                    self.plan_calls += 1
+                    if self.plan_calls == 2:
+                        raise RuntimeError(
+                            "ConnectionError: DNS name resolution failed to resolve provider"
+                        )
+                    return json.dumps(self.plan_responses.pop(0))
+
+            pipeline = _Pipeline()
+            pipeline.provider = FlakyProvider()
+            result = run_langgraph_dataset_workflow(
+                {"table_a": source}, root / "outputs", pipeline=pipeline, max_files=1
+            )
+
+            item = result["files"]["table_a"]
+            self.assertEqual(item["status"], "completed")
+            self.assertEqual(item["table_iterations"], 1)
+            self.assertEqual(item["planner_rounds"], 3)
+            self.assertEqual(pipeline.provider.plan_calls, 3)
+            self.assertEqual(len(item["iteration_history"]), 1)
+            self.assertTrue(Path(item["processed_file"]).is_file())
+            self.assertIn("value__iqr_outlier_flag", pd.read_csv(item["processed_file"]).columns)
+            self.assertFalse(
+                (Path(item["processed_file"]).parent.parent / "iteration_02").exists()
+            )
+
+    def test_exhausted_transient_planner_retries_preserve_partial_output(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            source = root / "table_a.csv"
+            pd.DataFrame({
+                "record_id": [1, 2, 3, 4, 5],
+                "value": [1.0, 2.0, 3.0, 4.0, 100.0],
+            }).to_csv(source, index=False)
+
+            class FlakyProvider(_SequenceProvider):
+                def __init__(self):
+                    super().__init__()
+                    self.plan_calls = 0
+                    self.plan_responses = [{
+                        "actions": [{
+                            "action": "flag_iqr_outliers",
+                            "parameters": {"columns": ["value"]},
+                            "rationale": "Flag the observed numeric extreme.",
+                        }],
+                        "rationale": "A diagnostic flag is justified.",
+                        "stop": False,
+                        "readiness_status": "needs_work",
+                    }]
+
+                def generate_json(self, prompt, max_output_tokens=4096):
+                    self.plan_calls += 1
+                    if self.plan_calls > 1:
+                        raise RuntimeError(
+                            "ConnectionError: DNS name resolution failed to resolve provider"
+                        )
+                    return json.dumps(self.plan_responses.pop(0))
+
+            pipeline = _Pipeline()
+            pipeline.provider = FlakyProvider()
+            result = run_langgraph_dataset_workflow(
+                {"table_a": source}, root / "outputs", pipeline=pipeline, max_files=1
+            )
+
+            item = result["files"]["table_a"]
+            self.assertEqual(item["status"], "partial")
+            self.assertEqual(item["failure_category"], "provider_unavailable")
+            self.assertEqual(item["stop_reason"], "provider_unavailable")
+            self.assertEqual(item["readiness_status"], "not_assessed")
+            self.assertEqual(item["table_iterations"], 1)
+            self.assertEqual(item["planner_rounds"], 3)
+            self.assertTrue(Path(item["processed_file"]).is_file())
+            self.assertEqual(len(item["iteration_history"]), 1)
+            self.assertEqual(result["status"], "partial")
+
+    def test_profile_and_preprocessing_row_limits_reject_values_above_20k(self):
+        import config
+
+        with patch.dict("os.environ", {"TRIPPINNI_PROFILE_MAX_ROWS": "20001"}):
+            with self.assertRaisesRegex(ValueError, "must be between 1 and 20000"):
+                config._read_prefix_row_limit("TRIPPINNI_PROFILE_MAX_ROWS")
+
+        with patch.dict("os.environ", {"TRIPPINNI_PREPROCESSING_MAX_ROWS": "20001"}):
+            with self.assertRaisesRegex(ValueError, "must be between 1 and 20000"):
+                config._read_prefix_row_limit("TRIPPINNI_PREPROCESSING_MAX_ROWS")
+
+        self.assertLessEqual(config.PROFILE_MAX_ROWS, config.MAX_SOURCE_PREFIX_ROWS)
+        self.assertLessEqual(config.PREPROCESSING_MAX_ROWS, config.MAX_SOURCE_PREFIX_ROWS)
+
+    def test_non_transient_planner_failure_is_not_retried(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            source = root / "table_a.csv"
+            pd.DataFrame({"record_id": [1, 2], "value": [1.0, 2.0]}).to_csv(source, index=False)
+
+            class InvalidProvider(_SequenceProvider):
+                def __init__(self):
+                    super().__init__()
+                    self.plan_calls = 0
+
+                def generate_json(self, prompt, max_output_tokens=4096):
+                    self.plan_calls += 1
+                    raise RuntimeError("invalid planner response schema")
+
+            pipeline = _Pipeline()
+            pipeline.provider = InvalidProvider()
+            result = run_langgraph_dataset_workflow(
+                {"table_a": source}, root / "outputs", pipeline=pipeline, max_files=1
+            )
+
+            item = result["files"]["table_a"]
+            self.assertEqual(pipeline.provider.plan_calls, 1)
+            self.assertEqual(item["status"], "blocked")
+            self.assertEqual(item["failure_category"], "planner_error")
+            self.assertEqual(item["stop_reason"], "planner_error")
+            self.assertEqual(item["readiness_status"], "not_assessed")
+
 if __name__ == "__main__":
     unittest.main()

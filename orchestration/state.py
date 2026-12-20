@@ -42,6 +42,7 @@ class WorkflowState(TypedDict, total=False):
     preprocessing_plan: dict[str, Any]
     plan_validation: dict[str, Any]
     plan_attempts: int
+    plan_attempts_this_iteration: int
     correction_attempts: int
     approval_required: bool
     approval_status: str

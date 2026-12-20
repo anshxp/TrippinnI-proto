@@ -65,6 +65,38 @@ def _summarize_provider_events(path: Path) -> dict[str, Any]:
     }
 
 
+def _is_transient_provider_error(exc: Exception) -> bool:
+    """Return True only for provider failures that may clear on a bounded retry."""
+    message = f"{type(exc).__name__}: {exc}".casefold()
+    transient_markers = (
+        "connectionerror",
+        "connection error",
+        "connection refused",
+        "connection reset",
+        "connection aborted",
+        "network is unreachable",
+        "no route to host",
+        "remote end closed",
+        "failed to resolve",
+        "name resolution",
+        "getaddrinfo",
+        "temporary failure",
+        "temporarily unavailable",
+        "timed out",
+        "timeout",
+        "bad gateway",
+        "service unavailable",
+        "gateway timeout",
+        "http 502",
+        "http 503",
+        "http 504",
+        "status_code=502",
+        "status_code=503",
+        "status_code=504",
+    )
+    return any(marker in message for marker in transient_markers)
+
+
 def _derive_evaluation_gate(data_quality: dict[str, Any]) -> dict[str, Any]:
     """Decide convergence from completed before/after evidence, not LLM readiness alone."""
     if data_quality.get("status") != "completed":
@@ -249,6 +281,7 @@ def run_langgraph_dataset_workflow(
             "selected_tables": selected,
             "selection_history": selection_history,
             "plan_attempts": 0,
+            "plan_attempts_this_iteration": 0,
             "correction_attempts": 0,
             "table_iteration": 0,
             "iteration_history": [],
@@ -297,7 +330,8 @@ def run_langgraph_dataset_workflow(
                 working_path, config.PROFILE_MAX_ROWS
             )
             planning_profile = profile_dataframe(frame)
-        attempt = int(state.get("plan_attempts", 0)) + 1
+        attempt = int(state.get("plan_attempts_this_iteration", 0)) + 1
+        total_attempts = int(state.get("plan_attempts", 0)) + 1
         previous_validation = state.get("plan_validation") or {}
         evaluation = state.get("evaluation_result") or {}
         dq = evaluation.get("data_quality") or {}
@@ -316,8 +350,13 @@ def run_langgraph_dataset_workflow(
             "semantic_issue_count_delta": dq.get("semantic_issue_count_delta", {}),
             "data_quality_status": dq.get("status", "unknown"),
         }
+        previous_plan = state.get("preprocessing_plan") or {}
+        validation_errors = (
+            [] if previous_plan.get("planner_error")
+            else previous_validation.get("errors", [])
+        )
         feedback = json.dumps({
-            "validation_errors": previous_validation.get("errors", []),
+            "validation_errors": validation_errors,
             "previous_evaluation_summary": evaluation_feedback,
             "iteration": int(state.get("table_iteration", 0)),
             "max_iterations": int(config.PREPROCESSING_MAX_ITERATIONS),
@@ -354,18 +393,26 @@ def run_langgraph_dataset_workflow(
                     },
                 )
             except Exception as exc:
+                retryable = _is_transient_provider_error(exc)
                 plan = {
                     "actions": [],
                     "rationale": "Planner unavailable; no transformations were applied.",
                     "stop": True,
                     "planner_error": f"{type(exc).__name__}: {exc}",
+                    "planner_error_retryable": retryable,
+                    "readiness_status": "not_assessed",
+                    "stop_reason": "provider_unavailable" if retryable else "planner_error",
                 }
         if frame is not None:
             del frame
         if not plan.get("actions"):
             plan["stop"] = True
-            plan.setdefault("readiness_status", "blocked" if plan.get("planner_error") else "not_assessed")
-            plan.setdefault("stop_reason", "planner_error" if plan.get("planner_error") else "no_further_actions")
+            plan.setdefault("readiness_status", "not_assessed")
+            plan.setdefault(
+                "stop_reason",
+                ("provider_unavailable" if plan.get("planner_error_retryable") else "planner_error")
+                if plan.get("planner_error") else "no_further_actions",
+            )
         plan.update({
             "table": table,
             "iteration": int(state.get("table_iteration", 0)) + 1,
@@ -376,7 +423,12 @@ def run_langgraph_dataset_workflow(
         plan_path = audit_dir / f"{table}_iteration_{int(state.get('table_iteration', 0)) + 1:02d}_preprocessing_plan.json"
         _write_json(plan_path, plan)
         print(f"[LANGGRAPH] {table}: generated one table-level plan with {len(plan.get('actions', []))} action(s)", flush=True)
-        return {"preprocessing_plan": plan, "plan_path": str(plan_path), "plan_attempts": attempt}
+        return {
+            "preprocessing_plan": plan,
+            "plan_path": str(plan_path),
+            "plan_attempts": total_attempts,
+            "plan_attempts_this_iteration": attempt,
+        }
 
     def validate_plan(state):
         table = state["current_table"]
@@ -499,6 +551,10 @@ def run_langgraph_dataset_workflow(
         next_iteration = int(state.get("table_iteration", 0)) + (1 if result.get("status") == "completed" else 0)
         print(f"[LANGGRAPH] {table}: iteration={next_iteration} deterministic chunk execution {result.get('status')}; LLM calls in chunk loop=0", flush=True)
         update = {"execution_result": result, "table_iteration": next_iteration}
+        if result.get("status") == "completed":
+            # Retry budget is per planning round, while plan_attempts remains a
+            # table-level total for auditability.
+            update["plan_attempts_this_iteration"] = 0
         if result.get("status") == "completed" and result.get("output_file"):
             update["current_working_path"] = result["output_file"]
         return update
@@ -650,7 +706,9 @@ def run_langgraph_dataset_workflow(
         status = execution.get("status", "not_executed")
         current_plan = state.get("preprocessing_plan") or {}
         if current_plan.get("planner_error"):
-            status = "failed"
+            # Preserve a successfully published prior iteration as partial output;
+            # provider unavailability is not a data-quality failure.
+            status = "partial" if execution.get("status") == "completed" else "blocked"
         elif state.get("approval_required") and state.get("approval_status") != "approved":
             status = "approval_required"
         elif not (state.get("plan_validation") or {}).get("valid", False):
@@ -663,6 +721,12 @@ def run_langgraph_dataset_workflow(
             "selection_model": state.get("selection_model"),
             "planner_provider": current_plan.get("planner_provider"),
             "planner_model": current_plan.get("planner_model"),
+            "planner_error": current_plan.get("planner_error"),
+            "planner_error_retryable": current_plan.get("planner_error_retryable", False),
+            "failure_category": (
+                "provider_unavailable" if current_plan.get("planner_error_retryable")
+                else ("planner_error" if current_plan.get("planner_error") else None)
+            ),
             "source_file": state.get("current_source_path"),
             "before_profile": state.get("before_profile_path"),
             "preprocessing_plan": state.get("plan_path"),
@@ -707,7 +771,7 @@ def run_langgraph_dataset_workflow(
         completed.append({
             **item,
             "post_profile": state.get("post_profile", {}),
-            "error": execution.get("error"),
+            "error": execution.get("error") or current_plan.get("planner_error"),
         })
         remaining = [name for name in state.get("remaining_tables", []) if name != table]
         errors = list(state.get("errors", []))
