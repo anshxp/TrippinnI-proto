@@ -71,6 +71,12 @@ def _is_transient_provider_error(exc: Exception) -> bool:
     transient_markers = (
         "connectionerror",
         "connection error",
+        "connection refused",
+        "connection reset",
+        "connection aborted",
+        "network is unreachable",
+        "no route to host",
+        "remote end closed",
         "failed to resolve",
         "name resolution",
         "getaddrinfo",
@@ -344,8 +350,13 @@ def run_langgraph_dataset_workflow(
             "semantic_issue_count_delta": dq.get("semantic_issue_count_delta", {}),
             "data_quality_status": dq.get("status", "unknown"),
         }
+        previous_plan = state.get("preprocessing_plan") or {}
+        validation_errors = (
+            [] if previous_plan.get("planner_error")
+            else previous_validation.get("errors", [])
+        )
         feedback = json.dumps({
-            "validation_errors": previous_validation.get("errors", []),
+            "validation_errors": validation_errors,
             "previous_evaluation_summary": evaluation_feedback,
             "iteration": int(state.get("table_iteration", 0)),
             "max_iterations": int(config.PREPROCESSING_MAX_ITERATIONS),
@@ -396,10 +407,7 @@ def run_langgraph_dataset_workflow(
             del frame
         if not plan.get("actions"):
             plan["stop"] = True
-            plan.setdefault(
-                "readiness_status",
-                "not_assessed" if plan.get("planner_error") else "not_assessed",
-            )
+            plan.setdefault("readiness_status", "not_assessed")
             plan.setdefault(
                 "stop_reason",
                 ("provider_unavailable" if plan.get("planner_error_retryable") else "planner_error")

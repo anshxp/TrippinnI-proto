@@ -321,6 +321,20 @@ class LangGraphDatasetIntegrationTests(unittest.TestCase):
             self.assertEqual(len(item["iteration_history"]), 1)
             self.assertEqual(result["status"], "partial")
 
+    def test_profile_and_preprocessing_row_limits_reject_values_above_20k(self):
+        import config
+
+        with patch.dict("os.environ", {"TRIPPINNI_PROFILE_MAX_ROWS": "20001"}):
+            with self.assertRaisesRegex(ValueError, "must be between 1 and 20000"):
+                config._read_prefix_row_limit("TRIPPINNI_PROFILE_MAX_ROWS")
+
+        with patch.dict("os.environ", {"TRIPPINNI_PREPROCESSING_MAX_ROWS": "20001"}):
+            with self.assertRaisesRegex(ValueError, "must be between 1 and 20000"):
+                config._read_prefix_row_limit("TRIPPINNI_PREPROCESSING_MAX_ROWS")
+
+        self.assertLessEqual(config.PROFILE_MAX_ROWS, config.MAX_SOURCE_PREFIX_ROWS)
+        self.assertLessEqual(config.PREPROCESSING_MAX_ROWS, config.MAX_SOURCE_PREFIX_ROWS)
+
     def test_non_transient_planner_failure_is_not_retried(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
