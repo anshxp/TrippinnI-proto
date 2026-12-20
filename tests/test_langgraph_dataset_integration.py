@@ -76,7 +76,8 @@ class LangGraphDatasetIntegrationTests(unittest.TestCase):
                 files[table] = source
             pipeline = _Pipeline()
             pipeline.provider.validated_responses = [
-                {"task": "file_selection", "selected_file": "STOP", "rationale": "Stop early."}
+                {"task": "file_selection", "selected_file": "STOP", "rationale": "Stop early."},
+                {"task": "file_selection", "selected_file": "STOP", "rationale": "Stop early again."},
             ]
             pipeline.provider.plan_responses = [
                 {"actions": [], "rationale": "No changes.", "stop": True, "readiness_status": "ideal"},
