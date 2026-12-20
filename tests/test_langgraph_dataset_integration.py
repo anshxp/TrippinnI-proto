@@ -66,6 +66,32 @@ class LangGraphDatasetIntegrationTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "must be at least"):
             select_llm_guided_source_files(catalog, ("hosp_patients",), 0)
 
+    def test_strict_batch_falls_back_when_table_selector_provider_fails(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            files = {}
+            for table in ("table_a", "table_b"):
+                source = root / f"{table}.csv"
+                pd.DataFrame({"record_id": [1, 2], "value": [10.0, 20.0]}).to_csv(source, index=False)
+                files[table] = source
+            pipeline = _Pipeline()
+
+            def unavailable(*args, **kwargs):
+                raise RuntimeError("provider unavailable")
+
+            pipeline.provider.generate_json_validated = unavailable
+            pipeline.provider.plan_responses = [
+                {"actions": [], "rationale": "No changes.", "stop": True, "readiness_status": "ideal"},
+                {"actions": [], "rationale": "No changes.", "stop": True, "readiness_status": "ideal"},
+            ]
+            with patch("config.LLM_GUIDED_REQUIRE_ALL_TABLES", True):
+                result = run_langgraph_dataset_workflow(
+                    files, root / "outputs", pipeline=pipeline, max_files=2
+                )
+            self.assertEqual(result["selection_order"], ["table_a", "table_b"])
+            self.assertEqual(result["files_selected"], 2)
+            self.assertEqual(result["remaining_files"], [])
+
     def test_strict_batch_does_not_accept_llm_stop_before_all_tables(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
