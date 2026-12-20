@@ -350,3 +350,53 @@ Deployment/reference comparison is available through QualityDetector.run(dataset
 The detector performs deterministic bootstrap resampling of the evaluated sample and measures sensitivity of the overall missingness rate. The result reports bootstrap mean, standard deviation, and range. This is a data-quality stability signal, not a full causal or model-performance robustness analysis.
 
 All thresholds are configurable in config.py. These dimensions are evaluated on the bounded detection sample when the normal MIMIC-IV pipeline is used; they should therefore be interpreted as sample-level evidence rather than exact full-table population estimates.
+
+
+## LLM-guided file analysis: rate limits and resumability
+
+The optional hosted-provider analysis runs four independent tasks per file. Provider calls use separate pacing controls: Gemini defaults to a 4.2-second minimum interval, while Groq uses a rolling, estimated token-per-minute budget. HTTP 429 responses are retried with exponential fallback delays and provider `Retry-After` / reset hints when available. If one provider remains unavailable, the router attempts the next configured provider.
+
+Successful, schema-validated task outputs are checkpointed under `outputs/llm_guided/guidance/.llm_cache/<table>/<task>.json`. Cache keys include the task prompt (therefore the file profile and global schema evidence), model names, and cache version. Failed tasks are not cached. Re-running the same analysis reuses valid completed tasks and retries only missing or invalid checkpoints. The completed four-task artifact is written only after every task succeeds.
+
+An append-only per-file audit log is written to `outputs/llm_guided/guidance/audit/<table>_llm_audit.jsonl`; it records task starts/success/failure, cache hits, provider selection/failover, throttle waits, 429 retries, and final completion. These logs contain task/provider metadata and errors; review them before sharing externally.
+
+Optional `.env` controls (defaults shown):
+
+- `TRIPPINNI_GEMINI_MIN_INTERVAL_SECONDS=4.2`
+- `TRIPPINNI_GROQ_TPM_LIMIT=8000`
+- `TRIPPINNI_GROQ_COMPLETION_TOKEN_RESERVE=1200`
+- `TRIPPINNI_LLM_429_MAX_RETRIES=5`
+- `TRIPPINNI_LLM_RETRY_MAX_WAIT_SECONDS=120`
+
+Groq token pacing is an estimate, not an exact provider token counter; actual usage and account limits can differ. The provider's 429 response remains authoritative. Hosted analysis sends aggregate profiling/schema metadata, not source rows. Do not include direct identifiers, free-text clinical notes, or patient-level records in prompts.
+
+
+## Sequential LangGraph-guided preprocessing
+
+The sequential EHR preprocessing workflow is orchestrated by LangGraph. The graph owns workflow state, conditional routing and local SQLite checkpoints; existing TrippinnI components remain responsible for profiling, hosted-provider calls, action validation, deterministic execution and audit generation.
+
+The graph runs the following stages:
+
+1. Build the global file/column schema map and use existing aggregate profile reports.
+2. Ask the hosted Gemini/Groq table-selection agent to choose one remaining table.
+3. Profile the selected table using the first 20,000 rows (or all rows when shorter).
+4. Ask the hosted preprocessing planner for one structured plan for that table. The plan contains up to `TRIPPINNI_PREPROCESSING_MAX_ITERATIONS` registered actions.
+5. Validate every action and parameter locally against the action registry, actual columns and protected identifier/time fields. Invalid plans receive at most one bounded correction attempt.
+6. Execute the same validated plan in local Python across every CSV chunk. **No LLM calls occur inside the chunk loop.**
+7. Re-profile the processed prefix, evaluate structural preservation, and write per-table and run-level audit reports.
+8. Continue to the next table, up to `TRIPPINNI_LLM_GUIDED_MAX_FILES` (default 5).
+
+The source file is never overwritten. The workflow continues to use `PROFILE_MAX_ROWS=20000` as the profiling and preprocessing prefix cap. Identifiers and temporal fields are protected from value transformations. Actions requiring approval are fail-closed and are not executed unless an approval state is supplied.
+
+### LangGraph artifacts
+
+- Workflow checkpoints: `outputs/llm_guided/guidance/checkpoints/<run_id>.sqlite`
+- Mermaid graph visualization: `outputs/llm_guided/guidance/runs/<run_id>/workflow_graph.mmd`
+- Table-level plans and audit reports: `outputs/llm_guided/guidance/runs/<run_id>/audit/`
+- Before/after profiles: `outputs/llm_guided/guidance/runs/<run_id>/profiling/`
+- Processed CSV and per-chunk execution report: `outputs/llm_guided/guidance/runs/<run_id>/sequential_preprocessing/`
+- Final sequential report: `outputs/llm_guided/guidance/sequential_run_report.json`
+
+SQLite checkpointing is intended for local, single-process development and demonstrations. A multi-worker deployment should use a shared production checkpointer such as PostgreSQL. Graph state stores metadata and artifact paths, not patient-level DataFrames or clinical notes.
+
+The provider router also disables a provider for the remainder of the run after an explicit daily-token-quota exhaustion response, avoiding repeated waits/retries against an exhausted TPD quota. Temporary rate limits and transient errors retain bounded retry/failover handling. The standalone legacy `preprocessing.csv_runtime` entry point remains separate; the sequential LangGraph workflow uses `preprocessing.planned_csv_runtime` for deterministic plan execution.

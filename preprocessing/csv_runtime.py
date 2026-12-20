@@ -15,16 +15,16 @@ from typing import Any
 import pandas as pd
 
 import config
+from llm_guided.providers import ProviderRouter
 from preprocessing.runtime import run_dataframe
 
 
 
 def count_csv_rows(input_path: str | Path, *, chunksize: int = 100_000) -> int:
-    """Count data rows with bounded memory for any supported CSV/CSV.GZ.
+    """Count data rows with bounded memory when an explicit full count is needed.
 
-    This reads the file to establish an exact 10% prefix boundary, but it does
-    not retain the table in memory and does not send row data to the LLM.
-    Known row counts should be used when available to avoid a second scan.
+    The main profiling and preprocessing paths use fixed row caps and should
+    not call this helper to establish a percentage-based prefix.
     """
     source = Path(input_path)
     if not source.is_file():
@@ -42,7 +42,7 @@ def run_csv_chunks(
     *,
     output_dir: str | Path,
     chunksize: int = 50_000,
-    model: str | None = None,
+    provider=None,
     max_iterations: int = 5,
     allow_imputation: bool = False,
     max_rows: int | None = 5_000,
@@ -70,20 +70,34 @@ def run_csv_chunks(
     if temp_path.exists():
         temp_path.unlink()
 
+    # Reuse one router across chunks so Gemini/Groq pacing and failover state
+    # are shared for the complete table run.
+    provider = provider or ProviderRouter(preferred_provider=config.PREPROCESSING_PROVIDER)
     chunk_reports: list[dict[str, Any]] = []
     chunk_paths: list[Path] = []
     output_columns: list[str] = []
     total_rows = 0
+    print(
+        f"[PREPROCESS] table={source.name} | row_limit={max_rows:,} "
+        f"| chunk_size={chunksize:,} | provider_order="
+        f"{','.join(getattr(p, 'name', 'unknown') for p in getattr(provider, 'providers', []))}",
+        flush=True,
+    )
     try:
         for chunk_number, chunk in enumerate(
             pd.read_csv(source, chunksize=chunksize, nrows=max_rows, low_memory=False), start=1
         ):
             chunk_name = f"{source.stem}_chunk_{chunk_number:06d}"
+            print(
+                f"[PREPROCESS] table={source.name} | chunk={chunk_number} "
+                f"| rows={len(chunk):,} | starting",
+                flush=True,
+            )
             report = run_dataframe(
                 chunk,
                 file_name=chunk_name,
                 output_dir=chunk_root / chunk_name,
-                model=model or config.PREPROCESSING_MODEL,
+                provider=provider,
                 max_iterations=max_iterations,
                 allow_imputation=allow_imputation,
                 context_metadata=context_metadata,
@@ -101,11 +115,22 @@ def run_csv_chunks(
             total_rows += len(chunk)
             # Keep only compact metadata in RAM. Full action histories and profiles
             # already live in each chunk's JSON report on disk.
+            print(
+                f"[PREPROCESS] table={source.name} | chunk={chunk_number} "
+                f"| status={report.get('status')} "
+                f"| committed_actions={report.get('committed_actions', 0)} "
+                f"| rows_completed={total_rows:,}/{max_rows:,}",
+                flush=True,
+            )
             chunk_reports.append({
                 "chunk": chunk_number,
                 "rows": len(chunk),
                 "run_id": report["run_id"],
                 "action_count": len(report.get("actions", [])),
+                "committed_actions": report.get("committed_actions", 0),
+                "status": report.get("status", "unknown"),
+                "stop_reason": report.get("stop_reason"),
+                "output_columns": header,
                 "chunk_report": report["report_file"],
             })
             del chunk, report, processed_chunk, header
@@ -131,7 +156,19 @@ def run_csv_chunks(
             temp_path.unlink()
         raise
 
+    chunk_statuses = [item.get("status", "unknown") for item in chunk_reports]
+    failed_chunks = sum(status in {"failed", "partial", "unknown"} for status in chunk_statuses)
+    successful_chunks = len(chunk_statuses) - failed_chunks
+    table_status = "completed"
+    if failed_chunks:
+        table_status = "partial" if successful_chunks else "failed"
+    schema_signatures = {tuple(item.get("output_columns", [])) for item in chunk_reports}
     summary = {
+        "status": table_status,
+        "failed_chunks": failed_chunks,
+        "successful_chunks": successful_chunks,
+        "chunk_schema_variation": len(schema_signatures) > 1,
+        "chunk_schema_count": len(schema_signatures),
         "input_file": str(source.resolve()),
         "output_file": str(output_path.resolve()),
         "chunksize": chunksize,
@@ -141,12 +178,18 @@ def run_csv_chunks(
         "chunks_processed": len(chunk_reports),
         "rows_processed": total_rows,
         "output_columns": output_columns,
-        "model": model,
+        "configured_providers": [getattr(p, "name", "unknown") for p in getattr(provider, "providers", [])],
+        "preferred_provider": getattr(provider, "preferred_provider", None),
+        "last_provider": getattr(provider, "last_provider", None),
+        "last_model": getattr(provider, "last_model", None),
         "allow_imputation": allow_imputation,
         "chunk_reports": chunk_reports,
         "note": (
             "Each chunk is planned independently. Learned thresholds and action "
-            "choices may vary between chunks; inspect reports before downstream use."
+            "choices may vary between chunks; chunk schema variation is explicitly "
+            "recorded and must be reviewed before downstream use. The final CSV "
+            "uses a deterministic union schema, but a missing derived flag in a "
+            "chunk means that action was not applied to that chunk."
         ),
     }
     index_path.write_text(json.dumps(summary, indent=2, default=str), encoding="utf-8")
@@ -159,7 +202,6 @@ def main() -> None:
     parser.add_argument("input_csv", help="Path to source CSV (source remains unchanged)")
     parser.add_argument("--output-dir", default="outputs/preprocessing")
     parser.add_argument("--chunksize", type=int, default=50_000)
-    parser.add_argument("--model", default=config.PREPROCESSING_MODEL)
     parser.add_argument("--max-iterations", type=int, default=5)
     parser.add_argument("--max-rows", type=int, default=5_000, help="Maximum prefix rows to process; unbounded scans are disabled")
     parser.add_argument(
@@ -172,7 +214,7 @@ def main() -> None:
         args.input_csv,
         output_dir=args.output_dir,
         chunksize=args.chunksize,
-        model=args.model,
+        provider=ProviderRouter(preferred_provider=config.PREPROCESSING_PROVIDER),
         max_iterations=args.max_iterations,
         allow_imputation=args.allow_imputation,
         max_rows=args.max_rows,

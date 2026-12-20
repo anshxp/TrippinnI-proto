@@ -15,6 +15,7 @@ import pandas as pd
 import config
 from core.loader import LoaderManager
 from preprocessing.csv_runtime import count_csv_rows, run_csv_chunks
+from llm_guided.providers import ProviderRouter
 from core.memory_utils import downcast_dataframe, release
 from profiling.profiler import DatasetProfilerEngine
 from quality.detector import QualityDetector
@@ -23,6 +24,31 @@ from context.semantic_context import SemanticContextBuilder
 from context.knowledge_graph import KnowledgeGraphBuilder
 from context.context_engine import ContextEngine
 from detectors.cross_table_integrity_detector import CrossTableIntegrityDetector
+
+
+def select_llm_guided_source_files(
+    catalog_tables: dict[str, Path],
+    requested_tables: tuple[str, ...] | list[str],
+    max_files: int,
+) -> dict[str, Path]:
+    """Return the exact configured LangGraph input set, failing closed on mistakes."""
+    if not requested_tables:
+        return dict(catalog_tables)
+    requested = list(requested_tables)
+    if len(requested) != len(set(requested)):
+        raise ValueError("TRIPPINNI_LLM_GUIDED_TABLES contains duplicate table names.")
+    missing = sorted(set(requested) - set(catalog_tables))
+    if missing:
+        raise ValueError(
+            "Configured LLM-guided table(s) are missing from the loader catalog: "
+            + ", ".join(missing)
+        )
+    if len(requested) > max_files:
+        raise ValueError(
+            "TRIPPINNI_LLM_GUIDED_MAX_FILES must be at least the number of "
+            "TRIPPINNI_LLM_GUIDED_TABLES entries."
+        )
+    return {name: catalog_tables[name] for name in requested}
 
 
 class Orchestrator:
@@ -52,7 +78,8 @@ class Orchestrator:
         # so you can watch RSS stay bounded across a real 10GB run
         # instead of taking it on faith.
         self._process = psutil.Process()
-        self._checkpoint_version = 5
+        # Version 6 invalidates checkpoints created under the old 10% profile scope.
+        self._checkpoint_version = 6
 
     ##################################################################
 
@@ -105,27 +132,11 @@ class Orchestrator:
                 continue
 
             if hasattr(loader, "get_dataframe_chunks"):
-                # Profiling stays fully streaming (never holds the whole
-                # table). Detection gets a reservoir-sampled subset built
-                # in the same pass, so MissingDetector/DuplicateDetector/
-                # etc. (which expect a real in-memory DataFrame) still
-                # run, without ever materializing the full table.
+                # Profile and detect quality issues only within the deterministic
+                # first PROFILE_MAX_ROWS source rows.
                 source_path = self._get_source_path(loader, table)
-                total_rows = self._get_mimic_row_count(table)
                 file_size_mb = source_path.stat().st_size / (1024 ** 2)
-
-                if total_rows <= 0 and hasattr(loader, "get_row_count"):
-                    # No dataset-specific row counts are assumed. Count via
-                    # bounded-memory chunks; for compressed MIMIC files this
-                    # requires one full read before the profiling prefix pass.
-                    print(
-                        "  Row count unavailable; counting rows with bounded "
-                        "memory before applying the 10% prefix."
-                    )
-                    total_rows = loader.get_row_count(
-                        table,
-                        max_file_size_mb=None,
-                    )
+                profile_row_limit = config.PROFILE_MAX_ROWS
 
                 print()
                 print("-" * 78)
@@ -135,35 +146,20 @@ class Orchestrator:
                 )
                 print(f"  Source: {source_path}")
                 print(f"  File size: {file_size_mb:,.1f} MB")
-                if total_rows > 0:
-                    print(
-                        f"  Estimated data rows: {total_rows:,} "
-                        f"(loader-provided or configured row count)"
-                    )
-                else:
-                    print("  Estimated data rows: unavailable")
+                print(f"  Profiling scope: first {profile_row_limit:,} source rows (or all rows if shorter)")
                 print(f"  Chunk size: {config.CSV_CHUNK_SIZE:,} rows")
-                prefix_rows = (
-                    max(1, int(total_rows * config.PROFILE_PREFIX_FRACTION))
-                    if total_rows > 0
-                    else 0
-                )
-                print(f"  Prototype prefix: first {config.PROFILE_PREFIX_FRACTION:.0%} of rows")
-                if prefix_rows > 0:
-                    print(f"  Prefix row limit: {prefix_rows:,} of {total_rows:,}")
-                print("  Stage: first-prefix streaming + profiling + key detection")
+                print("  Stage: bounded first-20k streaming + profiling")
 
                 chunks = loader.get_dataframe_chunks(
                     table,
                     chunksize=config.CSV_CHUNK_SIZE,
-                    prefix_fraction=config.PROFILE_PREFIX_FRACTION,
-                    total_rows=total_rows,
+                    max_rows=profile_row_limit,
                 )
                 progress_chunks = self._progress_chunks(
                     chunks,
                     table=table,
                     filename=source_path.name,
-                    total_rows=total_rows,
+                    total_rows=0,
                     table_index=table_index,
                     total_tables=total_tables,
                 )
@@ -172,9 +168,17 @@ class Orchestrator:
                 report, sample = self.profiler.profile_chunks(
                     table,
                     progress_chunks,
-                    sample_size=config.MAX_ROWS_FOR_DETECTION,
+                    sample_size=config.PROFILE_MAX_ROWS,
                     sample_seed=config.DETECTION_SAMPLE_SEED,
                 )
+                sampling_details = (report.get("dataset") or {}).get("sampling")
+                if isinstance(sampling_details, dict):
+                    sampling_details.update({
+                        "source_scope": (
+                            f"first_{profile_row_limit}_source_rows_or_all_if_shorter"
+                        ),
+                        "representative_sample": False,
+                    })
                 profile_elapsed = time.monotonic() - profile_started
                 self.profiles[table] = report
 
@@ -235,6 +239,9 @@ class Orchestrator:
             print("  Stage: loading full table into memory")
             profile_started = time.monotonic()
             dataframe = loader.get_dataframe(table)
+            # Keep the non-chunked path consistent with the fixed source-order
+            # prefix used by the streaming path.
+            dataframe = dataframe.head(config.PROFILE_MAX_ROWS).copy()
             dataframe = downcast_dataframe(dataframe)
 
             self.profiles[table] = self.profiler.profile(
@@ -248,12 +255,10 @@ class Orchestrator:
                 f"elapsed {self._format_duration(profile_elapsed)}"
             )
 
+            # Quality detection receives the same first-N prefix used for
+            # profiling. MAX_ROWS_FOR_DETECTION remains an internal bound for
+            # expensive fuzzy matching, not a second row-selection policy.
             detection_frame = dataframe
-            if len(dataframe) > config.MAX_ROWS_FOR_DETECTION:
-                detection_frame = dataframe.sample(
-                    n=config.MAX_ROWS_FOR_DETECTION,
-                    random_state=config.DETECTION_SAMPLE_SEED,
-                )
 
             print(
                 f"  Stage: quality detection | "
@@ -283,20 +288,49 @@ class Orchestrator:
         
         self._build_context_layer()
 
-        # Preprocess only after all selected table profiles and cross-table metadata
-        # are available. Raw rows are never sent to the planner.
-        if config.PREPROCESSING_ENABLED and hasattr(loader, "get_dataframe_chunks"):
-            selected_tables = self._preprocessing_table_order(tables)
-            if not selected_tables:
-                print(
-                    "Preprocessing enabled, but no valid seed tables were selected. "
-                    "Set TRIPPINNI_PREPROCESSING_TABLES to one or more table names, "
-                    "or use 'all' to select all discovered CSV tables."
+        # Sequential LLM-guided workflow: build the global schema map once,
+        # let the hosted LLM select one table, preprocess it, re-profile the
+        # result, then use that evidence for the next table selection.
+        if config.LLM_GUIDED_ENABLED:
+            try:
+                from llm_guided.dataset_runner import run_dataset_llm_guidance
+
+                catalog = getattr(loader, "catalog", None)
+                source_files = (
+                    {name: path for name, path in catalog.tables.items()}
+                    if catalog is not None else {}
                 )
-            for table in selected_tables:
-                self._run_preprocessing_if_enabled(
-                    table, self._get_source_path(loader, table), loader=loader
+                source_files = select_llm_guided_source_files(
+                    source_files,
+                    config.LLM_GUIDED_TABLES,
+                    config.LLM_GUIDED_MAX_FILES,
                 )
+                if config.LLM_GUIDED_TABLES:
+                    print("LLM-guided strict table allowlist: " + ", ".join(source_files))
+                if not source_files:
+                    print("LLM-guided preprocessing skipped: loader exposes no source-file catalog.")
+                else:
+                    print()
+                    print("=" * 78)
+                    print("SEQUENTIAL LLM-GUIDED PREPROCESSING")
+                    llm_result = run_dataset_llm_guidance(
+                        files=source_files,
+                        output_dir=config.OUTPUT_ROOT / "llm_guided",
+                        profile_reports=self.profiles,
+                        max_files=config.LLM_GUIDED_MAX_FILES,
+                    )
+                    print(f"Global schema map: {llm_result['schema_map']}")
+                    print(f"Files selected: {llm_result['files_selected']} / {llm_result['max_files']}")
+                    print(f"Selection order: {', '.join(llm_result['selection_order']) or 'none'}")
+                    for file_name, paths in llm_result["files"].items():
+                        print(f"  {file_name}: {paths['status']}")
+                        print(f"    processed={paths['processed_file']}")
+                        print(f"    post-profile={paths['after_profile']}")
+                    for file_name, error in llm_result.get("errors", {}).items():
+                        print(f"  {file_name}: preprocessing failed: {error}")
+                    print(f"Sequential run report: {llm_result['run_report']}")
+            except Exception as exc:
+                print(f"Sequential LLM-guided preprocessing FAILED: {type(exc).__name__}: {exc}")
 
         print()
         print("=" * 78)
@@ -320,48 +354,20 @@ class Orchestrator:
             print(f"  Preprocessing already exists for {table}: {expected_output}")
             return
 
-        # Use official row counts where available; count only small unknown tables.
-        total_rows = self._get_mimic_row_count(table)
-        if total_rows <= 0 and loader is not None and hasattr(loader, "get_row_count"):
-            try:
-                total_rows = loader.get_row_count(
-                    table, max_file_size_mb=config.CSV_ROW_COUNT_FALLBACK_MAX_MB
-                )
-            except (OSError, ValueError):
-                total_rows = 0
-        if total_rows <= 0:
-            try:
-                print(
-                    f"  Counting rows in {source_path.name} with bounded memory "
-                    "to determine the 10% prefix (no rows are sent to Qwen)."
-                )
-                total_rows = count_csv_rows(
-                    source_path,
-                    chunksize=config.PREPROCESSING_ROW_COUNT_CHUNK_SIZE,
-                )
-            except (OSError, ValueError, pd.errors.ParserError) as exc:
-                print(
-                    f"  Preprocessing skipped for {table}: could not determine "
-                    f"row count safely: {type(exc).__name__}: {exc}"
-                )
-                return
-        if total_rows <= 0:
-            print(f"  Preprocessing skipped for {table}: source has no data rows")
-            return
-        prefix_rows = max(1, int(total_rows * config.PROFILE_PREFIX_FRACTION))
-        max_rows = min(prefix_rows, config.PREPROCESSING_MAX_ROWS)
+        # Preprocessing has its own fixed cap. Do not scan the full source to
+        # calculate a percentage-based prefix; the chunk reader stops at max_rows.
+        max_rows = config.PREPROCESSING_MAX_ROWS
         context_metadata = self._preprocessing_context_metadata(table)
         print(
             f"  Stage: LLM-guided preprocessing | source: {source_path.name} | "
-            f"prefix: first {max_rows:,}/{total_rows:,} rows "
-            f"({max_rows / total_rows:.3%} of source; hard cap {config.PREPROCESSING_MAX_ROWS:,} rows)"
+            f"maximum rows: first {max_rows:,} (or all rows if the file is shorter)"
         )
         try:
             summary = run_csv_chunks(
                 source_path,
                 output_dir=output_dir,
                 chunksize=config.PREPROCESSING_CHUNK_SIZE,
-                model=config.PREPROCESSING_MODEL,
+                provider=ProviderRouter(preferred_provider=config.PREPROCESSING_PROVIDER),
                 max_iterations=config.PREPROCESSING_MAX_ITERATIONS,
                 allow_imputation=config.PREPROCESSING_ALLOW_IMPUTATION,
                 max_rows=max_rows,

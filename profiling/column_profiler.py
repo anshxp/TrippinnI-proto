@@ -30,7 +30,7 @@ class ColumnProfiler:
             series = dataframe[column]
             column_state = state["columns"].get(column)
             if column_state is None:
-                is_numeric = pd.api.types.is_numeric_dtype(series)
+                is_numeric = pd.api.types.is_numeric_dtype(series) and not pd.api.types.is_bool_dtype(series)
                 column_state = {
                     "dtype": str(series.dtype),
                     "dtype_kinds": {self._dtype_kind(series)},

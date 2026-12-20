@@ -25,6 +25,12 @@ class LoaderRegistry:
     Registry for all available dataset loaders.
     """
 
+    _MIMIC_CONFIG = LoaderConfig(
+        loader=MimicLoader,
+        discovery=RecursiveDiscovery,
+        supported_formats=("csv",),
+    )
+
     LOADERS = {
         "synthea": LoaderConfig(
             loader=SyntheaLoader,
@@ -32,17 +38,16 @@ class LoaderRegistry:
             supported_formats=("csv",),
         ),
 
-        "mimic": LoaderConfig(
-            loader=MimicLoader,
-            discovery=RecursiveDiscovery,
-            supported_formats=("csv",),
-        ),
+        # Keep "mimic" as a backward-compatible name and accept the
+        # explicit dataset name used by the CLI: "mimic-iv".
+        "mimic": _MIMIC_CONFIG,
+        "mimic-iv": _MIMIC_CONFIG,
     }
 
     @classmethod
     def get(cls, dataset_type: str) -> LoaderConfig:
 
-        dataset_type = dataset_type.lower()
+        dataset_type = dataset_type.strip().lower()
 
         if dataset_type not in cls.LOADERS:
             raise ValueError(
