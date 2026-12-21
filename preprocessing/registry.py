@@ -7,14 +7,17 @@ from typing import Any
 import pandas as pd
 from sklearn.ensemble import IsolationForest
 from preprocessing.agent import ActionSpec
+from profiling.datatype_profiler import DatatypeProfiler
 
 
 def profile_dataframe(df: pd.DataFrame) -> dict[str, Any]:
     columns = {}
+    datatype = DatatypeProfiler()
     for name in df.columns:
         s = df[name]
         item = {"dtype": str(s.dtype), "rows": len(s), "missing_count": int(s.isna().sum()), "missing_fraction": float(s.isna().mean()) if len(s) else 0.0, "distinct_non_null": int(s.nunique(dropna=True))}
         if pd.api.types.is_numeric_dtype(s) and not pd.api.types.is_bool_dtype(s) and s.notna().any():
+            item["semantic_type"] = datatype.infer(str(name), s)
             item["numeric_summary"] = {"min": float(s.min()), "q1": float(s.quantile(.25)), "median": float(s.median()), "q3": float(s.quantile(.75)), "max": float(s.max())}
         columns[str(name)] = item
     return {"row_count": len(df), "column_count": len(df.columns), "columns": columns, "duplicate_row_candidates": int(df.duplicated().sum())}

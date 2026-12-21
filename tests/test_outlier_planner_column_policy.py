@@ -1,9 +1,11 @@
 import json
+import tempfile
 import unittest
 
 import pandas as pd
 
 from preprocessing.registry import build_action_registry, profile_dataframe
+from preprocessing.plan_executor import execute_plan_on_dataframe, validate_table_plan
 from preprocessing.table_plan import generate_table_plan
 
 
@@ -32,6 +34,10 @@ class OutlierPlannerColumnPolicyTests(unittest.TestCase):
             "hadm_id": [11, 12, 13],
             "transfer_id": [21, 22, 23],
             "charttime": pd.date_range("2024-01-01", periods=3),
+            "anchor_year": [2120, 2121, 2122],
+            "icd_version": [9, 9, 10],
+            "seq_num": [1, 2, 3],
+            "hospital_expire_flag": [0, 0, 1],
             "measurement_value": [1.0, 2.0, 3.0],
         })
         provider = _CapturingProvider()
@@ -43,7 +49,8 @@ class OutlierPlannerColumnPolicyTests(unittest.TestCase):
             provider.prompt,
         )
         self.assertIn(
-            'PROTECTED_NUMERIC_COLUMNS=["hadm_id", "subject_id", "transfer_id"]',
+            'PROTECTED_NUMERIC_COLUMNS=["anchor_year", "hadm_id", "hospital_expire_flag", '
+            '"icd_version", "seq_num", "subject_id", "transfer_id"]',
             provider.prompt,
         )
         catalog_json = provider.prompt.split("AVAILABLE_ACTIONS=", 1)[1].split(
@@ -72,6 +79,9 @@ class OutlierPlannerColumnPolicyTests(unittest.TestCase):
             "subject_id": [1, 2, 3],
             "hadm_id": [11, 12, 13],
             "transfer_id": [21, 22, 23],
+            "icd_version": [9, 9, 10],
+            "seq_num": [1, 2, 3],
+            "anchor_year": [2120, 2121, 2122],
         })
         provider = _CapturingProvider()
 
@@ -79,12 +89,44 @@ class OutlierPlannerColumnPolicyTests(unittest.TestCase):
 
         self.assertIn('OUTLIER_ELIGIBLE_NUMERIC_COLUMNS=[]', provider.prompt)
         self.assertIn(
-            'PROTECTED_NUMERIC_COLUMNS=["hadm_id", "subject_id", "transfer_id"]',
+            'PROTECTED_NUMERIC_COLUMNS=["anchor_year", "hadm_id", "icd_version", '
+            '"seq_num", "subject_id", "transfer_id"]',
             provider.prompt,
         )
         self.assertNotIn('"name": "flag_iqr_outliers"', provider.prompt)
         self.assertNotIn('"name": "isolation_forest_flags"', provider.prompt)
         self.assertIn("both outlier actions are intentionally absent from AVAILABLE_ACTIONS", provider.prompt)
+
+    def test_executor_rejects_numeric_code_sequence_year_and_flag_targets(self):
+        frame = pd.DataFrame({
+            "icd_version": [9] * 15 + [10] * 15,
+            "seq_num": list(range(1, 31)),
+            "anchor_year": list(range(2120, 2150)),
+            "hospital_expire_flag": [0] * 29 + [1],
+            "measurement_value": [float(value) for value in range(30)],
+        })
+
+        for column in ("icd_version", "seq_num", "anchor_year", "hospital_expire_flag"):
+            for action, parameters in (
+                ("flag_iqr_outliers", {"column": column}),
+                ("isolation_forest_flags", {"columns": [column]}),
+            ):
+                with self.subTest(column=column, action=action):
+                    plan = {"actions": [{"action": action, "parameters": parameters}]}
+                    result = validate_table_plan(frame, plan)
+                    self.assertFalse(result["valid"])
+                    self.assertIn("Protected identifier/time", result["errors"][0]["error"])
+
+                    with tempfile.TemporaryDirectory() as temp:
+                        processed, report = execute_plan_on_dataframe(
+                            frame,
+                            plan,
+                            archive_dir=temp,
+                            run_id="protected-column",
+                            chunk_number=1,
+                        )
+                    self.assertEqual(report["status"], "failed")
+                    pd.testing.assert_frame_equal(processed, frame)
 
 
 if __name__ == "__main__":

@@ -58,12 +58,16 @@ def _outlier_column_policy(profile: dict[str, Any]) -> tuple[list[str], list[str
     """Return numeric columns eligible for outlier analysis and protected numeric columns."""
     columns = profile.get("columns") or {}
     numeric = [
-        str(name)
+        (str(name), details)
         for name, details in columns.items()
         if isinstance(details, dict) and "numeric_summary" in details
     ]
-    protected = sorted(name for name in numeric if is_protected_column(name))
-    eligible = sorted(name for name in numeric if not is_protected_column(name))
+    protected = sorted(
+        name for name, details in numeric
+        if is_protected_column(name)
+        or details.get("semantic_type") != "numeric"
+    )
+    eligible = sorted(name for name, _ in numeric if name not in protected)
     return eligible, protected
 
 
@@ -143,8 +147,9 @@ def generate_table_plan(
         "CRITICAL OUTLIER POLICY: For flag_iqr_outliers and isolation_forest_flags, "
         "you may select columns ONLY from OUTLIER_ELIGIBLE_NUMERIC_COLUMNS below. "
         "Their parameter schemas also enumerate the permitted columns. Never use "
-        "identifiers, keys, dates, timestamps, or other protected columns for "
-        "outlier detection, even if they are numeric. If the eligible list is "
+        "identifiers, keys, dates, timestamps, codes, sequences, versions, years, "
+        "flags, or other protected columns for outlier detection, even if they are numeric. "
+        "If the eligible list is "
         "empty, both outlier actions are intentionally absent from AVAILABLE_ACTIONS. "
         "Do not infer eligibility from numeric dtype.\n"
         "TABLE_PROFILE=" + json.dumps(profile, ensure_ascii=False, separators=(",", ":"), default=str) +
