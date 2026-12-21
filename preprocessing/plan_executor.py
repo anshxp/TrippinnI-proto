@@ -13,14 +13,20 @@ from preprocessing.registry import build_action_registry, profile_dataframe, val
 
 
 def is_protected_column(name: str) -> bool:
-    """Conservative guard for identifiers and temporal fields."""
+    """Conservatively protect identifiers, temporal fields, codes, and structural columns."""
     token = "".join(ch for ch in str(name).casefold() if ch.isalnum())
     parts = str(name).casefold().replace("-", "_").split("_")
     if token in {"id", "subjectid", "patientid", "hadmid", "stayid", "visitid", "encounterid", "rowid"}:
         return True
     if token.endswith("id") or any(part in {"id", "identifier", "key", "timestamp", "datetime"} for part in parts):
         return True
-    temporal = ("time", "date", "dob", "died", "charttime", "storetime", "intime", "outtime")
+    structural = {
+        "code", "seq", "sequence", "version", "year", "flag", "index",
+        "ordinal", "rank", "position",
+    }
+    if any(part in structural for part in parts):
+        return True
+    temporal = ("time", "date", "year", "dob", "died", "charttime", "storetime", "intime", "outtime")
     return any(term in token for term in temporal)
 
 
@@ -63,7 +69,10 @@ def validate_table_plan(
             targets.extend(normalized.get("columns", []))
             protected = [column for column in targets if is_protected_column(column)]
             if protected:
-                raise ValueError(f"Protected identifier/time columns cannot be transformed: {protected}")
+                raise ValueError(
+                    "Protected identifier/time/code/structural columns cannot be transformed: "
+                    f"{protected}"
+                )
             validated.append({
                 "action": name,
                 "parameters": normalized,
