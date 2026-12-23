@@ -2,10 +2,12 @@
 from __future__ import annotations
 
 import unittest
+import tempfile
 
 import pandas as pd
 
 from preprocessing.registry import build_action_registry, validate_action_parameters
+from preprocessing.plan_executor import execute_plan_on_dataframe, validate_table_plan
 from preprocessing.transformations import (
     add_missingness_indicators,
     coerce_numeric_column,
@@ -94,6 +96,42 @@ class EHRTransformationTests(unittest.TestCase):
                 "parse_datetime_column",
                 {"column": "subject_id", "format": "%Y"},
             )
+
+
+    def test_langgraph_plan_executor_dispatches_new_action(self):
+        plan = {
+            "actions": [{
+                "action": "parse_datetime_column",
+                "parameters": {"column": "charttime", "format": "%Y-%m-%d %H:%M:%S"},
+                "rationale": "Parse the explicitly formatted timestamp into a derived field.",
+            }]
+        }
+        validation = validate_table_plan(self.frame, plan)
+        self.assertTrue(validation["valid"], validation["errors"])
+        with tempfile.TemporaryDirectory() as directory:
+            processed, result = execute_plan_on_dataframe(
+                self.frame,
+                plan,
+                archive_dir=directory,
+                run_id="unit-test",
+                chunk_number=1,
+            )
+        self.assertEqual(result["status"], "completed")
+        self.assertIn("charttime__parsed_datetime", processed.columns)
+        self.assertEqual(processed["charttime"].iloc[0], self.frame["charttime"].iloc[0])
+
+    def test_clinical_mapping_and_unit_conversion_are_approval_gated(self):
+        category_plan = {"actions": [{
+            "action": "standardize_categories",
+            "parameters": {"column": "status", "mapping": {"urgent": "high_priority"}},
+        }]}
+        unit_plan = {"actions": [{
+            "action": "convert_units",
+            "parameters": {"column": "temperature_c", "factor": 1.8, "offset": 32,
+                           "source_unit": "degC", "target_unit": "degF"},
+        }]}
+        self.assertTrue(validate_table_plan(self.frame, category_plan)["approval_required"])
+        self.assertTrue(validate_table_plan(self.frame, unit_plan)["approval_required"])
 
     def test_datetime_parser_rejects_ambiguous_format_inference(self):
         with self.assertRaises(ValueError):
