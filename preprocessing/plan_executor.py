@@ -61,7 +61,10 @@ def validate_table_plan(
             if "column" in normalized:
                 targets.append(normalized["column"])
             targets.extend(normalized.get("columns", []))
-            protected = [column for column in targets if is_protected_column(column)]
+            # Parsing a timestamp into a separate derived datetime column is safe:
+            # the source field remains unchanged. Other transformations cannot target protected fields.
+            protected_targets = [] if name == "parse_datetime_column" else targets
+            protected = [column for column in protected_targets if is_protected_column(column)]
             if protected:
                 raise ValueError(f"Protected identifier/time columns cannot be transformed: {protected}")
             validated.append({
