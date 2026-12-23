@@ -142,7 +142,11 @@ def validate_action_parameters(df: pd.DataFrame, action_name: str, parameters: d
 
     if action_name in {"standardize_categories", "parse_datetime_column", "coerce_numeric_column", "convert_units"}:
         column = _column(df, normalized)
-        from preprocessing.transformations import _is_protected_column
+        from preprocessing.transformations import _is_protected_column, _is_identifier_column, _is_temporal_column
+        if _is_identifier_column(column):
+            raise ValueError(f"Identifier/key columns cannot be transformed: {column}")
+        if action_name == "parse_datetime_column" and not _is_temporal_column(column):
+            raise ValueError(f"Datetime parsing is restricted to explicitly named temporal columns: {column}")
         if action_name != "parse_datetime_column" and _is_protected_column(column):
             raise ValueError(f"Protected identifier/time column cannot be transformed: {column}")
         output_column = normalized.get("output_column")
