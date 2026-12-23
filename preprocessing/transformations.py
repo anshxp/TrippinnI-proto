@@ -7,6 +7,7 @@ deleted and no source clinical values are overwritten.
 from __future__ import annotations
 
 from typing import Any
+import math
 
 import pandas as pd
 
@@ -183,7 +184,7 @@ def parse_datetime_column(frame: pd.DataFrame, *, parameters: dict[str, Any], **
     invalid = frame[column].notna() & parsed.isna()
     output = frame.copy(deep=True)
     output[output_name] = parsed
-    return _result(output, f"Created parsed datetime column {output_name}; source timestamps retained.", int(invalid.sum()), {
+    return _result(output, f"Created parsed datetime column {output_name}; source timestamps retained.", int(parsed.notna().sum()), {
         "source_column": column,
         "output_column": output_name,
         "format": date_format,
@@ -203,7 +204,7 @@ def coerce_numeric_column(frame: pd.DataFrame, *, parameters: dict[str, Any], **
     if flag_name in output.columns:
         raise ValueError(f"Parse-failure indicator already exists: {flag_name}")
     output[flag_name] = invalid.astype("int8")
-    return _result(output, f"Created numeric derivative {output_name} and parse-failure indicator; source values retained.", int(invalid.sum()), {
+    return _result(output, f"Created numeric derivative {output_name} and parse-failure indicator; source values retained.", int(parsed.notna().sum()), {
         "source_column": column,
         "output_column": output_name,
         "parse_failure_column": flag_name,
@@ -218,8 +219,9 @@ def convert_units(frame: pd.DataFrame, *, parameters: dict[str, Any], **kwargs) 
     offset = parameters.get("offset", 0.0)
     source_unit = parameters.get("source_unit")
     target_unit = parameters.get("target_unit")
-    if not isinstance(factor, (int, float)) or not isinstance(offset, (int, float)):
-        raise ValueError("convert_units requires numeric factor and offset.")
+    if (not isinstance(factor, (int, float)) or isinstance(factor, bool) or not math.isfinite(float(factor))
+            or not isinstance(offset, (int, float)) or isinstance(offset, bool) or not math.isfinite(float(offset))):
+        raise ValueError("convert_units requires finite numeric factor and offset.")
     if factor == 0 or not isinstance(source_unit, str) or not source_unit or not isinstance(target_unit, str) or not target_unit:
         raise ValueError("convert_units requires non-zero factor and explicit source_unit and target_unit.")
     if not pd.api.types.is_numeric_dtype(frame[column]) or pd.api.types.is_bool_dtype(frame[column]):
@@ -227,7 +229,7 @@ def convert_units(frame: pd.DataFrame, *, parameters: dict[str, Any], **kwargs) 
     output_name = _derived_name(frame, column, parameters.get("output_column"), "converted")
     output = frame.copy(deep=True)
     output[output_name] = frame[column] * float(factor) + float(offset)
-    return _result(output, f"Created {target_unit} derivative from {source_unit}; original measurements retained.", 0, {
+    return _result(output, f"Created {target_unit} derivative from {source_unit}; original measurements retained.", int(frame[column].notna().sum()), {
         "source_column": column,
         "output_column": output_name,
         "source_unit": source_unit,
