@@ -134,11 +134,14 @@ class EHRTransformationTests(unittest.TestCase):
         self.assertTrue(validate_table_plan(self.frame, unit_plan)["approval_required"])
 
     def test_protected_column_detection_does_not_block_ordinary_names(self):
-        self.assertFalse(validate_action_parameters(
-            pd.DataFrame({"fluid": ["plasma", "serum"]}),
-            "normalize_whitespace",
+        self.assertEqual(
+            validate_action_parameters(
+                pd.DataFrame({"fluid": ["plasma", "serum"]}),
+                "normalize_whitespace",
+                {"columns": ["fluid"]},
+            ),
             {"columns": ["fluid"]},
-        ) is None)
+        )
         with self.assertRaises(ValueError):
             validate_action_parameters(self.frame, "normalize_whitespace", {"columns": ["subject_id"]})
 
