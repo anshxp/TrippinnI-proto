@@ -50,11 +50,11 @@ def _columns(frame: pd.DataFrame, values: Any, action: str) -> list[str]:
     return list(values)
 
 
-def _source_column(frame: pd.DataFrame, parameters: dict[str, Any]) -> str:
+def _source_column(frame: pd.DataFrame, parameters: dict[str, Any], *, allow_protected: bool = False) -> str:
     column = parameters.get("column")
     if not isinstance(column, str) or column not in frame.columns:
         raise ValueError("parameters.column must name an existing column.")
-    if _is_protected_column(column):
+    if _is_protected_column(column) and not allow_protected:
         raise ValueError(f"Protected identifier/time column cannot be transformed: {column}")
     return column
 
@@ -65,8 +65,6 @@ def _derived_name(frame: pd.DataFrame, source: str, requested: Any, suffix: str)
         raise ValueError("output_column must be a non-empty string.")
     if name in frame.columns:
         raise ValueError(f"Derived output column already exists: {name}")
-    if _is_protected_column(name):
-        raise ValueError(f"Derived output name conflicts with protected identifier/time policy: {name}")
     return name
 
 
@@ -165,7 +163,7 @@ def standardize_categories(frame: pd.DataFrame, *, parameters: dict[str, Any], *
 
 
 def parse_datetime_column(frame: pd.DataFrame, *, parameters: dict[str, Any], **kwargs) -> dict[str, Any]:
-    column = _source_column(frame, parameters)
+    column = _source_column(frame, parameters, allow_protected=True)
     date_format = parameters.get("format")
     if not isinstance(date_format, str) or not date_format:
         raise ValueError("parse_datetime_column requires an explicit strptime format; format inference is disabled.")
