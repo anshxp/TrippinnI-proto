@@ -60,7 +60,7 @@ def profile_missingness_patterns(
         for value, positions in frame.groupby(group, dropna=False, sort=False).indices.items():
             label = "<NULL>" if pd.isna(value) else str(value)
             grouped[label] = {
-                c: float(missing.iloc[list(positions)][c].mean()) if len(indices) else 0.0
+                c: float(missing.iloc[list(positions)][c].mean()) if len(positions) else 0.0
                 for c in selected
             }
         subgroup_rates[group] = grouped
