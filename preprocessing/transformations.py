@@ -6,10 +6,6 @@ deleted and no source clinical values are overwritten.
 """
 from __future__ import annotations
 
-import json
-import re
-from datetime import datetime, timezone
-from pathlib import Path
 from typing import Any
 
 import pandas as pd
@@ -26,14 +22,23 @@ def _result(frame: pd.DataFrame, summary: str, changed: int = 0, details: dict[s
     }
 
 
-def _is_protected_column(name: str) -> bool:
+def _is_identifier_column(name: str) -> bool:
     token = "".join(ch for ch in str(name).casefold() if ch.isalnum())
     parts = str(name).casefold().replace("-", "_").split("_")
-    if token in {"id", "subjectid", "patientid", "hadmid", "stayid", "visitid", "encounterid", "rowid"}:
-        return True
-    if token.endswith("id") or any(part in {"id", "identifier", "key", "timestamp", "datetime"} for part in parts):
-        return True
+    return (
+        token in {"id", "subjectid", "patientid", "hadmid", "stayid", "visitid", "encounterid", "rowid"}
+        or token.endswith("id")
+        or any(part in {"id", "identifier", "key"} for part in parts)
+    )
+
+
+def _is_temporal_column(name: str) -> bool:
+    token = "".join(ch for ch in str(name).casefold() if ch.isalnum())
     return any(term in token for term in ("time", "date", "dob", "died", "charttime", "storetime", "intime", "outtime"))
+
+
+def _is_protected_column(name: str) -> bool:
+    return _is_identifier_column(name) or _is_temporal_column(name)
 
 
 def _columns(frame: pd.DataFrame, values: Any, action: str) -> list[str]:
@@ -54,8 +59,12 @@ def _source_column(frame: pd.DataFrame, parameters: dict[str, Any], *, allow_pro
     column = parameters.get("column")
     if not isinstance(column, str) or column not in frame.columns:
         raise ValueError("parameters.column must name an existing column.")
-    if _is_protected_column(column) and not allow_protected:
-        raise ValueError(f"Protected identifier/time column cannot be transformed: {column}")
+    if _is_identifier_column(column):
+        raise ValueError(f"Identifier/key columns cannot be transformed: {column}")
+    if _is_temporal_column(column) and not allow_protected:
+        raise ValueError(f"Temporal columns cannot be transformed by this operation: {column}")
+    if allow_protected and not _is_temporal_column(column):
+        raise ValueError(f"Datetime parsing is restricted to explicitly named temporal columns: {column}")
     return column
 
 
@@ -65,6 +74,8 @@ def _derived_name(frame: pd.DataFrame, source: str, requested: Any, suffix: str)
         raise ValueError("output_column must be a non-empty string.")
     if name in frame.columns:
         raise ValueError(f"Derived output column already exists: {name}")
+    if _is_identifier_column(name):
+        raise ValueError(f"Derived output cannot use a protected identifier/key name: {name}")
     return name
 
 
