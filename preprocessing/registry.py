@@ -154,6 +154,10 @@ def validate_action_parameters(df: pd.DataFrame, action_name: str, parameters: d
             raise ValueError("output_column must be a non-empty string.")
         if output_column is not None and output_column in df.columns:
             raise ValueError(f"Derived output column already exists: {output_column}")
+        if output_column is not None:
+            from preprocessing.transformations import _is_identifier_column
+            if _is_identifier_column(output_column):
+                raise ValueError(f"Derived output cannot use a protected identifier/key name: {output_column}")
         if action_name == "standardize_categories":
             mapping = normalized.get("mapping")
             if not isinstance(mapping, dict) or not mapping or any(not isinstance(k, str) or not isinstance(v, str) for k, v in mapping.items()):
