@@ -173,10 +173,13 @@ def validate_action_parameters(df: pd.DataFrame, action_name: str, parameters: d
         elif action_name == "convert_units":
             if column not in _numeric_columns(df):
                 raise ValueError("convert_units requires a non-boolean numeric column.")
-            if not isinstance(normalized.get("factor"), (int, float)) or normalized["factor"] == 0:
-                raise ValueError("convert_units requires a non-zero numeric factor.")
-            if not isinstance(normalized.get("offset", 0), (int, float)):
-                raise ValueError("convert_units offset must be numeric.")
+            import math
+            factor = normalized.get("factor")
+            offset = normalized.get("offset", 0)
+            if not isinstance(factor, (int, float)) or isinstance(factor, bool) or factor == 0 or not math.isfinite(float(factor)):
+                raise ValueError("convert_units requires a finite, non-zero numeric factor.")
+            if not isinstance(offset, (int, float)) or isinstance(offset, bool) or not math.isfinite(float(offset)):
+                raise ValueError("convert_units offset must be finite and numeric.")
             if not all(isinstance(normalized.get(key), str) and normalized[key] for key in ("source_unit", "target_unit")):
                 raise ValueError("convert_units requires explicit source_unit and target_unit.")
         return normalized
