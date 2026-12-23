@@ -54,7 +54,7 @@ class EHRTransformationTests(unittest.TestCase):
             self.frame,
             parameters={"column": "status", "mapping": {"urgent": "high_priority"}},
         )
-        self.assertEqual(result["dataset"]["status__standardized"].tolist(), ["  urgent  ", "routine", "urgent"])
+        self.assertEqual(result["dataset"]["status__standardized"].tolist(), ["  urgent  ", "routine", "high_priority"])
         self.assertEqual(self.frame["status"].iloc[0], "  urgent  ")
 
     def test_datetime_parsing_requires_explicit_format_and_preserves_source(self):
