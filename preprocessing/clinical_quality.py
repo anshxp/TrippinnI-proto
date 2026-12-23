@@ -57,10 +57,10 @@ def profile_missingness_patterns(
     for group in groups:
         grouped = {}
         # Include null subgroup membership explicitly rather than dropping it.
-        for value, indices in frame.groupby(group, dropna=False, sort=False).groups.items():
+        for value, positions in frame.groupby(group, dropna=False, sort=False).indices.items():
             label = "<NULL>" if pd.isna(value) else str(value)
             grouped[label] = {
-                c: float(missing.loc[indices, c].mean()) if len(indices) else 0.0
+                c: float(missing.iloc[list(positions)][c].mean()) if len(indices) else 0.0
                 for c in selected
             }
         subgroup_rates[group] = grouped
@@ -299,8 +299,20 @@ def subgroup_missingness_association(
     if table.shape[0] < 2 or table.shape[1] < 2:
         return _report("Insufficient variation for subgroup missingness association test.",
                        {"test": "chi_square", "p_value": None, "valid_test": False})
+    if table.shape == (2, 2):
+        from scipy.stats import fisher_exact
+        odds_ratio, p_value = fisher_exact(table.to_numpy())
+        return _report("Exploratory Fisher exact test completed; this does not establish MCAR/MAR/MNAR.",
+                       {"test": "fisher_exact", "odds_ratio": float(odds_ratio), "p_value": float(p_value),
+                        "contingency_table": table.to_dict(),
+                        "interpretation_limit": "Association is not a missingness-mechanism diagnosis."})
     statistic, p_value, dof, expected = chi2_contingency(table)
-    return _report("Exploratory association test completed; this does not establish MCAR/MAR/MNAR.",
+    if float(expected.min()) < 5:
+        return _report("Descriptive subgroup comparison only; expected counts are too small for the asymptotic chi-square approximation.",
+                       {"test": None, "p_value": None, "minimum_expected_count": float(expected.min()),
+                        "contingency_table": table.to_dict(),
+                        "interpretation_limit": "No inferential conclusion; association is not a missingness-mechanism diagnosis."})
+    return _report("Exploratory chi-square test completed; this does not establish MCAR/MAR/MNAR.",
                    {"test": "chi_square", "statistic": float(statistic), "p_value": float(p_value),
                     "degrees_of_freedom": int(dof), "minimum_expected_count": float(expected.min()),
                     "contingency_table": table.to_dict(),
