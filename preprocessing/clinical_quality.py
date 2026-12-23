@@ -159,9 +159,9 @@ def validate_numeric_bounds(
         if not isinstance(limits, Mapping) or not ({"min", "max"} & set(limits)):
             raise ValueError(f"Column {column} requires at least one explicit min/max bound.")
         lower, upper = limits.get("min"), limits.get("max")
-        if lower is not None and (not np.isfinite(lower)):
+        if lower is not None and (not isinstance(lower, (int, float)) or isinstance(lower, bool) or not np.isfinite(lower)):
             raise ValueError(f"Non-finite minimum for {column}.")
-        if upper is not None and (not np.isfinite(upper)):
+        if upper is not None and (not isinstance(upper, (int, float)) or isinstance(upper, bool) or not np.isfinite(upper)):
             raise ValueError(f"Non-finite maximum for {column}.")
         if lower is not None and upper is not None and lower > upper:
             raise ValueError(f"Minimum exceeds maximum for {column}.")
