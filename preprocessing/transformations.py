@@ -130,8 +130,8 @@ def normalize_whitespace(frame: pd.DataFrame, *, parameters: dict[str, Any], **k
         if name in output.columns:
             raise ValueError(f"Derived output column already exists: {name}")
         source = frame[column].astype("string")
-        normalized = source.str.replace(r"\\s+", " ", regex=True).str.strip()
-        changed = (source.fillna("\\0") != normalized.fillna("\\0"))
+        normalized = source.str.replace(r"\s+", " ", regex=True).str.strip()
+        changed = (source != normalized).fillna(False)
         output[name] = normalized
         count = int(changed.sum())
         total += count
@@ -151,7 +151,7 @@ def standardize_categories(frame: pd.DataFrame, *, parameters: dict[str, Any], *
     mapped = source.map(mapping)
     output = frame.copy(deep=True)
     output[output_name] = mapped.where(mapped.notna(), source)
-    changed = int((source.fillna("\\0") != output[output_name].fillna("\\0")).sum())
+    changed = int((source != output[output_name]).fillna(False).sum())
     unmapped = sorted(str(value) for value in source.dropna().unique() if str(value) not in mapping)
     return _result(output, f"Created explicitly mapped category column {output_name}; source categories retained.", changed, {
         "source_column": column,
