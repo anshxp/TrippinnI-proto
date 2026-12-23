@@ -63,6 +63,14 @@ def validate_action_parameters(df: pd.DataFrame, action_name: str, parameters: d
         "parse_datetime_column": {"column", "format", "output_column"},
         "coerce_numeric_column": {"column", "output_column"},
         "convert_units": {"column", "factor", "offset", "source_unit", "target_unit", "output_column"},
+        "profile_missingness_patterns": {"columns", "subgroup_columns"},
+        "validate_schema": {"required_columns", "expected_dtypes"},
+        "validate_primary_key": {"columns", "allow_null"},
+        "validate_numeric_bounds": {"bounds"},
+        "flag_mad_outliers": {"columns", "threshold"},
+        "validate_allowed_categories": {"allowed_values"},
+        "validate_temporal_order": {"start_column", "end_column", "require_both"},
+        "subgroup_missingness_association": {"outcome_column", "subgroup_column"},
     }
     if action_name not in allowed:
         raise ValueError(f"Unknown action: {action_name!r}")
@@ -183,6 +191,54 @@ def validate_action_parameters(df: pd.DataFrame, action_name: str, parameters: d
             if not all(isinstance(normalized.get(key), str) and normalized[key] for key in ("source_unit", "target_unit")):
                 raise ValueError("convert_units requires explicit source_unit and target_unit.")
         return normalized
+    clinical_actions = {
+        "profile_missingness_patterns", "validate_schema", "validate_primary_key",
+        "validate_numeric_bounds", "flag_mad_outliers", "validate_allowed_categories",
+        "validate_temporal_order", "subgroup_missingness_association",
+    }
+    if action_name in clinical_actions:
+        if action_name == "profile_missingness_patterns":
+            columns = normalized.get("columns", list(df.columns))
+            groups = normalized.get("subgroup_columns", [])
+            if not isinstance(columns, list) or not columns or len(columns) != len(set(columns)):
+                raise ValueError("columns must be a non-empty unique list.")
+            if not isinstance(groups, list) or len(groups) != len(set(groups)):
+                raise ValueError("subgroup_columns must be a unique list.")
+            missing = [c for c in [*columns, *groups] if c not in df.columns]
+            if missing: raise ValueError(f"Unknown columns: {missing}")
+        elif action_name == "validate_schema":
+            if not isinstance(normalized.get("required_columns"), list) or not isinstance(normalized.get("expected_dtypes", {}), dict):
+                raise ValueError("required_columns must be a list and expected_dtypes an object.")
+        elif action_name == "validate_primary_key":
+            cols = normalized.get("columns")
+            if not isinstance(cols, list) or not cols or len(cols) != len(set(cols)) or any(c not in df.columns for c in cols):
+                raise ValueError("columns must be a non-empty unique list of existing key columns.")
+            if "allow_null" in normalized and not isinstance(normalized["allow_null"], bool):
+                raise ValueError("allow_null must be boolean.")
+        elif action_name == "validate_numeric_bounds":
+            bounds = normalized.get("bounds")
+            if not isinstance(bounds, dict) or not bounds or any(c not in df.columns for c in bounds):
+                raise ValueError("bounds must map existing columns to explicit limits.")
+        elif action_name == "flag_mad_outliers":
+            cols, threshold = normalized.get("columns"), normalized.get("threshold", 3.5)
+            import math
+            if not isinstance(cols, list) or not cols or len(cols) != len(set(cols)) or any(c not in _numeric_columns(df) for c in cols):
+                raise ValueError("columns must be unique existing numeric columns.")
+            if not isinstance(threshold, (int, float)) or isinstance(threshold, bool) or not math.isfinite(float(threshold)) or threshold <= 0:
+                raise ValueError("threshold must be positive and finite.")
+        elif action_name == "validate_allowed_categories":
+            values = normalized.get("allowed_values")
+            if not isinstance(values, dict) or not values or any(c not in df.columns for c in values):
+                raise ValueError("allowed_values must map existing columns to explicit value lists.")
+        elif action_name == "validate_temporal_order":
+            for key in ("start_column", "end_column"):
+                col = normalized.get(key)
+                if not isinstance(col, str) or col not in df.columns or not pd.api.types.is_datetime64_any_dtype(df[col]):
+                    raise ValueError(f"{key} must name an existing parsed datetime column.")
+        elif action_name == "subgroup_missingness_association":
+            if any(not isinstance(normalized.get(k), str) or normalized[k] not in df.columns for k in ("outcome_column", "subgroup_column")):
+                raise ValueError("outcome_column and subgroup_column must name existing columns.")
+        return normalized
     return normalized
 
 
@@ -286,4 +342,26 @@ def build_action_registry():
     specs.extend(transformation_specs)
     handlers = {"report_missingness":missingness,"report_exact_duplicates":duplicates,"flag_iqr_outliers":iqr_flags,"isolation_forest_flags":isolation_forest,"median_imputation":median_imputation}
     handlers.update(transformation_handlers)
+    from preprocessing import clinical_quality as cq
+
+    def quality_handler(name):
+        def run(df, *, parameters, **kwargs):
+            result = getattr(cq, name)(df, **parameters)
+            result["dataset"] = df.copy(deep=True)
+            return result
+        return run
+
+    quality_specs = [
+        ActionSpec("profile_missingness_patterns", "rule", "Profile co-missingness and subgroup missingness rates; do not infer MCAR/MAR/MNAR.", parameter_schema={"type":"object","properties":{"columns":{"type":"array","items":{"type":"string"}},"subgroup_columns":{"type":"array","items":{"type":"string"}}},"additionalProperties":False}),
+        ActionSpec("validate_schema", "rule", "Validate required columns and declared logical dtypes without coercion.", parameter_schema={"type":"object","required":["required_columns"],"properties":{"required_columns":{"type":"array","items":{"type":"string"}},"expected_dtypes":{"type":"object","additionalProperties":{"enum":["numeric","integer","string","datetime","boolean"]}}},"additionalProperties":False}),
+        ActionSpec("validate_primary_key", "rule", "Check declared primary/composite-key nullability and uniqueness; never deduplicate.", parameter_schema={"type":"object","required":["columns"],"properties":{"columns":{"type":"array","items":{"type":"string"},"minItems":1},"allow_null":{"type":"boolean"}},"additionalProperties":False}),
+        ActionSpec("validate_numeric_bounds", "rule", "Check caller-supplied, clinically validated numeric bounds; flag only.", parameter_schema={"type":"object","required":["bounds"],"properties":{"bounds":{"type":"object"}},"additionalProperties":False}),
+        ActionSpec("flag_mad_outliers", "rule", "Add robust median-absolute-deviation outlier flags; never remove observations.", parameter_schema={"type":"object","required":["columns"],"properties":{"columns":{"type":"array","items":{"type":"string"},"minItems":1},"threshold":{"type":"number","exclusiveMinimum":0}},"additionalProperties":False}),
+        ActionSpec("validate_allowed_categories", "rule", "Check explicit categorical vocabularies; preserve unexpected values.", parameter_schema={"type":"object","required":["allowed_values"],"properties":{"allowed_values":{"type":"object"}},"additionalProperties":False}),
+        ActionSpec("validate_temporal_order", "rule", "Check ordering between explicitly parsed datetime columns; do not infer timestamps.", parameter_schema={"type":"object","required":["start_column","end_column"],"properties":{"start_column":{"type":"string"},"end_column":{"type":"string"},"require_both":{"type":"boolean"}},"additionalProperties":False}),
+        ActionSpec("subgroup_missingness_association", "rule", "Exploratory chi-square association of missingness with an observed subgroup; not an MCAR/MAR/MNAR classifier.", parameter_schema={"type":"object","required":["outcome_column","subgroup_column"],"properties":{"outcome_column":{"type":"string"},"subgroup_column":{"type":"string"}},"additionalProperties":False}),
+    ]
+    specs.extend(quality_specs)
+    for spec in quality_specs:
+        handlers[spec.name] = quality_handler(spec.name)
     return specs, handlers
