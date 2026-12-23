@@ -26,11 +26,8 @@ def _result(frame: pd.DataFrame, summary: str, changed: int = 0, details: dict[s
 def _is_identifier_column(name: str) -> bool:
     token = "".join(ch for ch in str(name).casefold() if ch.isalnum())
     parts = str(name).casefold().replace("-", "_").split("_")
-    return (
-        token in {"id", "subjectid", "patientid", "hadmid", "stayid", "visitid", "encounterid", "rowid"}
-        or token.endswith("id")
-        or any(part in {"id", "identifier", "key"} for part in parts)
-    )
+    known_compact_ids = {"id", "subjectid", "patientid", "hadmid", "stayid", "visitid", "encounterid", "rowid", "itemid", "caregiverid", "orderid", "transferid", "specimenid", "labeventid", "microeventid"}
+    return token in known_compact_ids or any(part in {"id", "identifier", "key"} for part in parts)
 
 
 def _is_temporal_column(name: str) -> bool:
