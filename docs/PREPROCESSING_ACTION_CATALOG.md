@@ -23,6 +23,33 @@ aggregate profiles, approved action descriptions, and JSON parameter schemas onl
 | `parse_datetime_column` | Parse a temporal field with an explicit format | Writes a derived datetime column; original timestamp retained |
 | `coerce_numeric_column` | Parse a non-numeric field into a numeric derivative | Adds a parse-failure flag; original values retained |
 | `convert_units` | Apply an explicit affine unit conversion | Approval required; writes a derived measurement column |
+| `profile_missingness_patterns` | Co-missingness, common missingness masks and subgroup rates | Diagnostic only; never labels MCAR/MAR/MNAR |
+| `validate_schema` | Required-column and declared logical-dtype checks | Diagnostic only; never coerces types |
+| `validate_primary_key` | Nullability and uniqueness of declared composite keys | Diagnostic only; never deduplicates |
+| `validate_numeric_bounds` | Checks caller-supplied, clinically validated numeric bounds | Diagnostic only; never clips or removes values |
+| `flag_mad_outliers` | Robust modified-z-score flags using median absolute deviation | Adds flags; never removes observations |
+| `validate_allowed_categories` | Checks values against an explicit vocabulary | Diagnostic only; unexpected values retained |
+| `validate_temporal_order` | Checks ordering between explicitly parsed datetime columns | Diagnostic only; never infers or changes timestamps |
+| `subgroup_missingness_association` | Exploratory association between field missingness and a subgroup | Diagnostic only; never diagnoses the missingness mechanism |
+
+## Additional clinical-quality validators
+
+The `preprocessing.clinical_quality` module also exposes reusable multi-table helpers:
+`validate_foreign_key` checks declared single/composite references against a parent table;
+`compare_cross_table_patient_values` reports conflicting patient attributes without selecting
+a winning value; and `validate_table_grain` checks a caller-declared row-grain key. These
+helpers are deliberately not exposed to the single-table LLM planner yet: the current chunk
+executor does not receive a validated multi-table context. They must be called by the data
+orchestration layer after the relevant tables and key contracts have been explicitly loaded.
+
+The subgroup missingness association helper uses Fisher's exact test for 2x2 tables and only
+uses the asymptotic chi-square test when expected counts support it. It reports descriptive
+results without a p-value when expected counts are too small. Statistical association is not
+evidence that data are MCAR, MAR or MNAR.
+
+Numeric plausibility bounds and category vocabularies must be supplied from versioned,
+source-appropriate metadata. The system must not invent universal clinical ranges or
+vocabularies. A valid schema/type check is not a clinical validation.
 
 ## EHR safety constraints
 
