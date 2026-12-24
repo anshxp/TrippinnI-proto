@@ -16,9 +16,8 @@ def is_protected_column(name: str) -> bool:
     """Conservative guard for identifiers and temporal fields."""
     token = "".join(ch for ch in str(name).casefold() if ch.isalnum())
     parts = str(name).casefold().replace("-", "_").split("_")
-    if token in {"id", "subjectid", "patientid", "hadmid", "stayid", "visitid", "encounterid", "rowid"}:
-        return True
-    if token.endswith("id") or any(part in {"id", "identifier", "key", "timestamp", "datetime"} for part in parts):
+    known_compact_ids = {"id", "subjectid", "patientid", "hadmid", "stayid", "visitid", "encounterid", "rowid", "itemid", "caregiverid", "orderid", "transferid", "specimenid", "labeventid", "microeventid"}
+    if token in known_compact_ids or any(part in {"id", "identifier", "key", "timestamp", "datetime"} for part in parts):
         return True
     temporal = ("time", "date", "dob", "died", "charttime", "storetime", "intime", "outtime")
     return any(term in token for term in temporal)
@@ -61,7 +60,10 @@ def validate_table_plan(
             if "column" in normalized:
                 targets.append(normalized["column"])
             targets.extend(normalized.get("columns", []))
-            protected = [column for column in targets if is_protected_column(column)]
+            # Parsing a timestamp into a separate derived datetime column is safe:
+            # the source field remains unchanged. Other transformations cannot target protected fields.
+            protected_targets = [] if name == "parse_datetime_column" else targets
+            protected = [column for column in protected_targets if is_protected_column(column)]
             if protected:
                 raise ValueError(f"Protected identifier/time columns cannot be transformed: {protected}")
             validated.append({
