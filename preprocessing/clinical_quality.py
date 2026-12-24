@@ -298,7 +298,8 @@ def subgroup_missingness_association(
     table = pd.crosstab(subgroup, missing)
     if table.shape[0] < 2 or table.shape[1] < 2:
         return _report("Insufficient variation for subgroup missingness association test.",
-                       {"test": "chi_square", "p_value": None, "valid_test": False})
+                       {"test": "chi_square", "p_value": None, "valid_test": False,
+                        "interpretation_limit": "Insufficient variation for an association test; no missingness mechanism is inferred."})
     if table.shape == (2, 2):
         from scipy.stats import fisher_exact
         odds_ratio, p_value = fisher_exact(table.to_numpy())
