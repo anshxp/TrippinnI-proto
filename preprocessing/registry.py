@@ -347,7 +347,10 @@ def build_action_registry():
     def quality_handler(name):
         def run(df, *, parameters, **kwargs):
             result = getattr(cq, name)(df, **parameters)
-            result["dataset"] = df.copy(deep=True)
+            # Preserve derived datasets returned by transformation handlers (e.g. MAD flags).
+            # Pure validators do not return a dataset, so keep the input unchanged.
+            if "dataset" not in result:
+                result["dataset"] = df.copy(deep=True)
             return result
         return run
 
